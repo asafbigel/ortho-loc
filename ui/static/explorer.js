@@ -104,7 +104,16 @@ function setupArea(){
  document.title=`Ortho-Loc · ${AI.city||META.area}`;
  $('subt').textContent=`מיקום סריקת LiDAR על תצלום אווירי · ${AI.city||META.area}${zs?' · zero-shot':''}`;
  $('svcrs').textContent=META.geo?.crs||'';
- if(STATIC){$('sbanner').hidden=false;$('c-batch').hidden=true}
+ if(STATIC){
+  $('sbanner').hidden=false;$('c-batch').hidden=true;$('auto').checked=false;
+  $('sbanner').innerHTML=$('sbanner').innerHTML.replace('הזזת ההשערה מוצמדת לנקודה המחושבת הקרובה (רשת 5×5, צעד 10 מ׳ סביב ה-GT), וה-heatmap והמועמדים הם של הנקודה הזו.','אפשר לגרור בחופשיות. לחצו מקם כדי לטעון את התוצאה המחושבת הקרובה (צעד '+META.static.step+' מ׳, עד ±'+(META.static.n*META.static.step)+' מ׳ בכל ציר סביב ה-GT). הסריקה וההשערה נשארות במקום; מסגרת כתומה מציגה את חלון החיפוש המחושב בפועל.');
+  $('c-prior').querySelector('.hint').textContent='הזיזו את ההשערה הכחולה או את הסריקה הסגולה. במצב סטטי החישוב זמין רק על רשת מוכנה, והמרכז המחושב מוצג בנפרד.';
+  $('prad').value=META.static.radius;$('pyr').value=META.static.yaw_range_deg;
+  ['prad','pyr','cres','fine','kc','variant','rdev','thr','refine'].forEach(id=>{$(id).disabled=true;$(id).title='קבוע בנתונים המחושבים מראש'});
+  $('c-man').querySelector('.hint').textContent='גררו את הסריקה הסגולה או סובבו בסליידר. השגיאה מול GT מחושבת מקומית; ציון התאמה חי דורש שרת.';
+  $('run').insertAdjacentHTML('afterend','<button id="showestimate" disabled>העבר סריקה להערכה</button>');
+  $('showestimate').onclick=()=>{if(last&&!stale)setPose(last.pose.x,last.pose.y,last.pose.yaw_deg)};
+ }
  if(zs){
   $('pool').innerHTML='<option value="val">כל הסריקות (zero-shot)</option>';$('qonly').checked=false;$('qonly').disabled=true;
   $('anote').hidden=false;
@@ -113,6 +122,14 @@ function setupArea(){
   $('legtraj').innerHTML='מסלול: <span class="sw bar" style="background:#f59e0b"></span>סריקות האזור (zero-shot, אין test)';
   $('foot').textContent='באזור זה אין חלוקת test (הערכת הכללה בלבד; שום פרמטר לא כויל עליו). חסימת ה-test של טורונטו לא השתנתה.';
  }
+}
+function setupMobile(){
+ const bar=document.createElement('div');bar.id='mobiletools';bar.setAttribute('aria-label','פעולות מפה');
+ const buttons=[['◀','prev','סריקה קודמת'],['▶','next','סריקה הבאה'],['⊕ השערה','setprior','קביעת השערה בלחיצה'],['● סריקה','place','קביעת סריקה בלחיצה'],['מקם','run','הרצת לוקליזציה']];
+ for(const [label,id,title] of buttons){const b=document.createElement('button');b.type='button';b.textContent=label;b.title=title;b.setAttribute('aria-label',title);if(id==='run')b.className='primary';b.onclick=()=>$(id).click();bar.append(b)}
+ const cancel=document.createElement('button');cancel.type='button';cancel.textContent='✕';cancel.setAttribute('aria-label','בטל בחירת נקודה');cancel.onclick=()=>setMode(null);bar.append(cancel);
+ $('mapwrap').append(bar);
+ if(matchMedia('(max-width: 760px)').matches){$('legb').hidden=true;$('legx').textContent='+'}
 }
 function setupTH(){const P={'1 m / 5°':[1,5,5],'2 m / 5°':[2,5,10],'0.5 m / 2°':[.5,2,5],'5 m / 10°':[5,10,20],'מיקום בלבד (<1 m)':[1,180,5]};
  $('thp').innerHTML=Object.keys(P).map(k=>`<option>${k}</option>`).join('')+'<option value="">מותאם…</option>';
@@ -145,12 +162,13 @@ async function init(){setupTH();
   L.marker(ll(c[0],c[1]),{icon:L.divIcon({className:'',html:'<div class="tlab">אזור test — סריקות חסומות לפי הפרוטוקול<br>(התצלום מוצג; אין LiDAR/GT)</div>'}),interactive:false}).addTo(map)}
  Object.values(G).forEach(g=>g.addTo(map));
  drawTraj();
- pose=L.marker([0,0],{draggable:true,zIndexOffset:1000,title:'הסריקה — גררו להזזה',icon:L.divIcon({className:'',html:'<div style="width:14px;height:14px;border-radius:50%;background:#a020f0;border:2px solid #fff;margin:-9px 0 0 -9px;cursor:move"></div>'})}).addTo(map);
+ pose=L.marker([0,0],{draggable:true,zIndexOffset:1000,title:'הסריקה — גררו להזזה',icon:L.divIcon({className:'pose-touch',iconSize:[36,36],iconAnchor:[18,18],html:'<div class="pose-dot"></div>'})}).addTo(map);
  pose.yaw=0;
+ pose.on('dragstart',()=>{if(STATIC&&$('link').checked)invalidateStaticRun()});
  pose.on('drag',()=>{draw();liveScore();if($('link').checked)priorFromScan(false)});
  pose.on('dragend',()=>{svUpdate();if($('link').checked)priorFromScan(true)});
- priorHandle=L.marker([0,0],{draggable:true,zIndexOffset:900,title:'מרכז ההשערה — גררו להזזה',icon:L.divIcon({className:'',html:'<div class="phandle">⊕</div>'})}).addTo(map);
- priorHandle.on('dragstart',()=>pDrag=true);
+ priorHandle=L.marker([0,0],{draggable:true,zIndexOffset:900,title:'מרכז ההשערה — גררו להזזה',icon:L.divIcon({className:'prior-touch',iconSize:[36,36],iconAnchor:[18,18],html:'<div class="phandle">⊕</div>'})}).addTo(map);
+ priorHandle.on('dragstart',()=>{pDrag=true;if(STATIC)invalidateStaticRun()});
  priorHandle.on('drag',()=>{const [x,y]=xy(priorHandle.getLatLng());$('px').value=x.toFixed(1);$('py').value=y.toFixed(1);drawPrior(false)});
  priorHandle.on('dragend',()=>{pDrag=false;priorChanged(true)});
  map.on('move zoom resize',draw);
@@ -185,7 +203,7 @@ async function init(){setupTH();
  document.querySelectorAll('.pill[data-tog]').forEach(p=>p.onclick=()=>{const k=p.dataset.tog;vis[k]=!vis[k];if(k==='scan'){const m=$('ptsmode');if(!vis.scan)m.value='off';else if(m.value==='off'){m.value='sub';if(lastTs)loadScan(lastTs,false)}}p.classList.toggle('off',!vis[k]);applyVis()});
  document.querySelector('.pill[data-tog=mapwin]').classList.add('off');
  document.querySelectorAll('.card h2').forEach(h=>h.onclick=()=>h.parentElement.classList.toggle('closed'));
- $('legx').onclick=()=>{const b=$('legb');b.hidden=!b.hidden;$('legx').textContent=b.hidden?'+':'–'};
+ $('legx').onclick=()=>{const b=$('legb');b.hidden=!b.hidden;$('legx').textContent=b.hidden?'+':'–'};setupMobile();
  document.addEventListener('keydown',onKey);
  new ResizeObserver(()=>{map.invalidateSize({pan:false});draw()}).observe($('mapwrap'));
  const nq=FR.q.reduce((a,b)=>a+b,0),nt=FR.split.filter(s=>s===0).length;
@@ -224,7 +242,7 @@ function buildList(){const p=$('pool').value,q=$('qonly').checked;list=[];for(le
  $('fslider').max=Math.max(0,list.length-1);if(!list.length)toast('המאגר ריק','info')}
 function selectIdx(i,place){if(!list.length)return;cur=(i+list.length)%list.length;$('fslider').value=cur;return loadScan(FR.ts[list[cur]],place)}
 function selectFrame(k,place){let i=list.indexOf(k);if(i<0){$('pool').value='all';$('qonly').checked=false;buildList();drawTraj();i=list.indexOf(k);$('pnote').textContent='הפריים מחוץ למאגר שנבחר — המאגר הוחלף ל-train+val'}else $('pnote').textContent='';return selectIdx(i,place)}
-function clearResults(){runSeq++;if(heat){heat.remove();heat=null}if(mapWin){mapWin.remove();mapWin=null}G.cand.clearLayers();G.fine.clearLayers();G.gtline.clearLayers();last=null;setStale(false);
+function clearResults(){clearTimeout(autoT);clearComputed();runSeq++;if(heat){heat.remove();heat=null}if(mapWin){mapWin.remove();mapWin=null}G.cand.clearLayers();G.fine.clearLayers();G.gtline.clearLayers();last=null;setStale(false);
  RES_ST.forEach(s=>setStage(s,'idle','',''));$('kpi').className='kpi empty';$('kpi').textContent='עוד לא הורץ לסריקה הזו. לחצו "מקם" (או R).';$('heatleg').hidden=true}
 async function loadScan(ts,place){const seq=++loadSeq;const pm=$('ptsmode').value,n=pm==='all'?0:pm==='off'?1:8000;busy('scan','טוען סריקה…');setStage('bev','run');
  let d;try{d=await J(`/api/scan/${ts}?n=${n}`)}catch(e){busy('scan');setStage('bev','err',`<span class="bad">${e.message}</span>`);toast(e.message);return}
@@ -252,16 +270,18 @@ function priorObj(){return{x:+$('px').value,y:+$('py').value,radius:Math.max(1,+
 function setPriorXY(x,y,yawd){$('px').value=(+x).toFixed(1);$('py').value=(+y).toFixed(1);if(yawd!=null)$('pyaw').value=wrap(yawd).toFixed(1)}
 function noisyPrior(){const u=()=>Math.random()*2-1,e=+$('nerr').value,ye=+$('nyaw').value;setPriorXY(gt[0]+u()*e,gt[1]+u()*e,deg(gt[2])+u()*ye)}
 function priorFromScan(commit,force){const [x,y]=xy(pose.getLatLng());setPriorXY(x,y,pose.yaw);drawPrior(false);if(commit)priorChanged(true,force?undefined:false)}
-let yawLine=null,pDrag=false;
+let yawLine=null,pDrag=false,computedRect=null;
+function clearComputed(){if(computedRect){computedRect.remove();computedRect=null}}
+function invalidateStaticRun(){clearTimeout(autoT);runSeq++;busy('loc');if(last)setStale(true);else RES_ST.forEach(id=>{if($('st-'+id).dataset.state==='run')setStage(id,'idle')})}
 function drawPrior(){const p=priorObj();if(!isFinite(p.x)||!isFinite(p.y))return;if(priorRect)priorRect.remove();if(yawLine)yawLine.remove();
  priorRect=L.rectangle([ll(p.x-p.radius,p.y-p.radius),ll(p.x+p.radius,p.y+p.radius)],{color:'#60a5fa',weight:2,fill:true,fillOpacity:.04,dashArray:'6 4',interactive:false}).addTo(map);
  if(priorHandle&&!pDrag)priorHandle.setLatLng(ll(p.x,p.y));
  const a=rad(p.yaw_deg),r=p.radius;
  yawLine=L.polyline([ll(p.x,p.y),ll(p.x+Math.cos(a)*r*.6,p.y+Math.sin(a)*r*.6)],{color:'#60a5fa',weight:2,interactive:false}).addTo(map);
  if(gt)$('pdelta').innerHTML=`ההשערה רחוקה מ-GT: <b class="ltr" style="display:inline-block">${f(Math.hypot(p.x-gt[0],p.y-gt[1]),1)} m, ${f(Math.abs(wrap(p.yaw_deg-deg(gt[2]))),1)}°</b> · ${Math.hypot(p.x-gt[0],p.y-gt[1])>p.radius*Math.SQRT2?'<span class="bad">GT מחוץ לאזור החיפוש</span>':Math.abs(p.x-gt[0])<=p.radius&&Math.abs(p.y-gt[1])<=p.radius?'<span class="ok">GT בתוך אזור החיפוש</span>':'<span class="bad">GT מחוץ לאזור החיפוש</span>'}`}
-function setStale(s){stale=s;$('stale').hidden=!s;if(s&&last){RES_ST.forEach(id=>{const e=$('st-'+id);if(e.dataset.state==='done')setStage(id,'stale')});if(heat)heat.setOpacity(+$('heatop').value*.35)}}
+function setStale(s){stale=s;if(STATIC&&$('showestimate'))$('showestimate').disabled=s||!last;$('stale').hidden=!s;if(s&&last){RES_ST.forEach(id=>{const e=$('st-'+id);if(e.dataset.state==='done')setStage(id,'stale')});if(heat)heat.setOpacity(+$('heatop').value*.35)}}
 // movePose=false keeps the scan where the user dragged it (linked scan drag), true jumps it to the estimate
-function priorChanged(run,movePose){drawPrior();if($('svsrc').value==='prior')svUpdate();if(last)setStale(true);
+function priorChanged(run,movePose){if(STATIC)invalidateStaticRun();drawPrior();if($('svsrc').value==='prior')svUpdate();if(last)setStale(true);
  if(run&&$('auto').checked&&lastTs){clearTimeout(autoT);autoT=setTimeout(()=>runLoc({movePose:movePose!==false}),250)}}
 
 // ---------- scan drawing / live score ----------
@@ -273,7 +293,7 @@ function draw(){const c=$('scan'),w=c.clientWidth,h=c.clientHeight;c.width=w;c.h
  g.strokeStyle='#a020f0';g.lineWidth=2;g.beginPath();g.moveTo(o.x,o.y);g.lineTo(o.x+ca*6*z,o.y-sa*6*z);g.stroke();
  g.strokeStyle='rgba(160,32,240,.5)';g.beginPath();g.arc(o.x,o.y,40*z,0,7);g.stroke()}
 let scoreBusy=false,scorePend=false;
-async function liveScore(){if(!lastTs)return;if(scoreBusy){scorePend=true;return}scoreBusy=true;const [x,y]=xy(pose.getLatLng()),yaw=pose.yaw,ts=lastTs;
+async function liveScore(){if(!lastTs)return;if(STATIC){const [x,y]=xy(pose.getLatLng());const m=Math.hypot(x-gt[0],y-gt[1]),d=Math.abs(wrap(pose.yaw-deg(gt[2])));$('minfo').textContent=`מיקום ידני מול GT: ${f(m)} m · ${f(d,1)}° (ללא ציון התאמה חי)`;return}if(scoreBusy){scorePend=true;return}scoreBusy=true;const [x,y]=xy(pose.getLatLng()),yaw=pose.yaw,ts=lastTs;
  try{const d=await J('/api/score',{ts,x,y,yaw_deg:yaw,variant:variant(),device:dev(),threads:thr()});if(ts===lastTs)showScore(d,x,y,yaw)}catch(e){$('minfo').innerHTML=`<span class="bad">${e.message}</span>`}
  finally{scoreBusy=false;if(scorePend){scorePend=false;liveScore()}}}
 function showScore(d,x,y,yaw){const ref=last?.score,pc=d.per_channel,mx=Math.max(Math.abs(pc.free),Math.abs(pc.high),1);
@@ -290,8 +310,12 @@ async function runLoc(o={}){if(!lastTs){toast('אין סריקה נבחרת','in
  const seq=++runSeq,ts=lastTs;RES_ST.forEach(s=>setStage(s,'run'));busy('loc','מריץ localize…');const t0=performance.now();
  try{const d=await J('/api/localize',{ts,variant:variant(),device:dev(),threads:thr(),prior:pr,coarse_res:+$('cres').value,fine:$('fine').checked,k:Math.max(1,+$('kc').value||5)});
   if(seq!==runSeq||ts!==lastTs)return;d.rtt=performance.now()-t0;d.kind=o.kind||'loc';last=d;setStale(false);
-  if(d.snapped){setPriorXY(d.prior.x,d.prior.y);drawPrior();toast(`דמו סטטי: ההשערה הוצמדה לנקודה המחושבת הקרובה (${d.snapped.dx>=0?'+':''}${d.snapped.dx}, ${d.snapped.dy>=0?'+':''}${d.snapped.dy} m מה-GT)`,'info')}
-  show(d,o.movePose!==false);return d}
+  if(d.snapped){
+   d.requestedPrior={...pr};clearComputed();const q=d.prior;
+   computedRect=L.rectangle([ll(q.x-q.radius,q.y-q.radius),ll(q.x+q.radius,q.y+q.radius)],{color:'#f59e0b',weight:2,dashArray:'3 5',fill:false,interactive:false}).addTo(map);
+   toast('דמו סטטי: תוצאה מחושבת במרחק '+f(Math.hypot(q.x-pr.x,q.y-pr.y),1)+' מ׳ מההשערה שביקשת. הסריקה לא הוזזה.','info');
+  }
+  show(d,!STATIC&&o.movePose!==false);return d}
  catch(e){if(seq===runSeq){RES_ST.forEach(s=>setStage(s,'err'));setStage('coarse','err',`<span class="bad">${e.message}</span>`);toast(e.message)}}
  finally{if(seq===runSeq)busy('loc')}}
 function show(d,movePose){
@@ -334,6 +358,7 @@ function show(d,movePose){
  drawYaw(d);
  setStage('gt',ok?'done':'err',`<div><span class="badge ${ok?'ok':mid?'mid':'bad'}">${ok?'✓ הצלחה':mid?'≈ קרוב':'✗ כשל'}</span> ${f(d.err_m)} m · ${f(d.err_deg,2)}° <small class="muted">(הצלחה = &lt;1 m ו-&lt;5°)</small></div>
   <div class="kv"><span>GT</span><span>${f(gt[0])}, ${f(gt[1])} · ${f(wrap(deg(gt[2])),1)}°</span><span>המועמד הקרוב</span><span>${(()=>{const b=d.candidates.reduce((a,c,i)=>c.err_m<a[0]?[c.err_m,i]:a,[1e9,0]);return `#${b[1]+1} · ${f(b[0])} m`})()}</span></div>`,ok?'✓':'✗');
+ if(d.requestedPrior){const p=d.requestedPrior,q=d.prior;$('kpi').insertAdjacentHTML('beforeend',`<div style="grid-column:1/-1" class="muted">דמו סטטי: חלון כתום = חיפוש מחושב מראש. פער מההשערה המבוקשת: ${f(Math.hypot(q.x-p.x,q.y-p.y),1)} m, ${f(Math.abs(wrap(q.yaw_deg-p.yaw_deg)),1)}°. התוצאות אינן חישוב חדש בנקודה המבוקשת.</div>`)}
  if(d.kind==='refine')$('kpi').insertAdjacentHTML('beforeend','<div style="grid-column:1/-1" class="muted">עידון מקומי מהמיקום הנוכחי (±3 m, ±3°)</div>')}
 function drawYaw(d){const cv=$('yawc');if(!cv||!d.yaw_profile)return;const g=cv.getContext('2d'),W=cv.width=cv.clientWidth,H=cv.height=cv.clientHeight;
  const p=d.yaw_profile,a=p.yaw_deg,s=p.score,mn=Math.min(...s),mx=Math.max(...s),x0=a[0],x1=a.at(-1);
