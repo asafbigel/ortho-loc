@@ -68,6 +68,12 @@
 </div></section>
 
 <section class="card" id="c-res"><h2><i>4</i>תוצאות לפי שלב</h2><div class="cb">
+ <details class="th"><summary>🎯 מה נחשב הצלחה? <span id="thtxt" class="muted"></span></summary>
+  <div class="row"><label>הגדרה <select id="thp"></select></label></div>
+  <div class="row"><label>שגיאת מיקום &lt; [m] <input id="thm" type="number" min="0.05" step="0.25" style="width:70px"></label>
+  <label>שגיאת yaw &lt; [°] <input id="thd" type="number" min="0.5" max="180" step="1" style="width:70px"></label>
+  <label>gross מעל [m] <input id="thg" type="number" min="0.5" step="1" style="width:70px"></label></div>
+  <div class="hint">חל מיידית על: ה-KPI, המועמדים, הציון החי, ותוצאות האצווה (אחוזי הצלחה, היסטוגרמה, צבעי השורות). yaw=180 מבטל את תנאי הזווית. הערכים נשמרים בדפדפן. לא משפיע על החישוב עצמו.</div></details>
  <div id="kpi" class="kpi empty">עוד לא הורץ. בחרו סריקה והשערה ולחצו "מקם".</div>
  <div class="stage" id="st-bev"><h3><i>1</i>BEV של הסריקה<em></em></h3><div class="sb"></div></div>
  <div class="stage" id="st-map"><h3><i>2</i>חלון שכבות המפה<em></em></h3><div class="sb"></div></div>
