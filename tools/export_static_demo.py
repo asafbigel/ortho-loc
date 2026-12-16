@@ -3,8 +3,8 @@
 For every demo area it picks evenly spaced scans (Boreas: val frames only; the server never lists test frames),
 and saves the exact JSON the live UI would receive: meta, variants, scan points, BEV and, per scan, the
 localisation result for a (2n+1)x(2n+1) grid of prior centres around the GT (step metres apart).
-The static client snaps a moved prior to the nearest grid point, so the score grid / heatmap are always
-computed around the (snapped) hypothesis, never around a fixed location.
+The static client preserves the requested prior and manual scan pose, while loading the nearest precomputed
+prior result and showing its actual search window separately. No new matching is performed.
 
 Usage: .venv/bin/python tools/export_static_demo.py --out site [--areas toronto_full,tum] [--scans 12]
 """
