@@ -1,0 +1,17 @@
+{
+ "service": "by_dop20c",
+ "res": 0.125,
+ "bbox_local": [
+  -390.0,
+  -350.0,
+  230.0,
+  280.0
+ ],
+ "H": 5040,
+ "W": 4960,
+ "convention": "row0 = ymax (north-up), col0 = xmin; pixel centre x=x0+(c+.5)res, y=y1-(r+.5)res",
+ "frame": "TUM-MLS-2016 local ENU (T_ECEF_MLS, TUM_ALIGNED_BENCHMARK_V1/frames.json)",
+ "affine_residual_m": 0.00045772921293973923,
+ "source_res_m": 0.2,
+ "test_masked": "none (no test split for TUM; zero-shot only)"
+}

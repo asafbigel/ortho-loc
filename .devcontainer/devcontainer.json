@@ -1,0 +1,9 @@
+{
+  "name": "ortho-loc live explorer",
+  "image": "mcr.microsoft.com/devcontainers/python:3.11",
+  "hostRequirements": {"cpus": 4, "memory": "8gb"},
+  "postCreateCommand": "pip install -r requirements-live.txt",
+  "postAttachCommand": "./run_live.sh",
+  "forwardPorts": [8812],
+  "portsAttributes": {"8812": {"label": "Ortho-Loc explorer", "onAutoForward": "openBrowser"}}
+}

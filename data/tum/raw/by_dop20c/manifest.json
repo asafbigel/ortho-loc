@@ -1,0 +1,70 @@
+{
+ "url": "https://geoservices.bayern.de/od/wms/dop/v1/dop20",
+ "layer": "by_dop20c",
+ "crs": "EPSG:25832",
+ "res_m": 0.2,
+ "bbox_epsg25832": [
+  690630.0,
+  5335710.0,
+  691300.0,
+  5336390.0
+ ],
+ "chunks": [
+  {
+   "file": "chunk_00000_00000.png",
+   "bbox_epsg25832": [
+    690630.0,
+    5335990.0,
+    691030.0,
+    5336390.0
+   ],
+   "w": 2000,
+   "h": 2000,
+   "sha256": "965041c063249b16c7529a7c75e298dfa666f1e2862083d94d180cf83a204c8b"
+  },
+  {
+   "file": "chunk_00000_02000.png",
+   "bbox_epsg25832": [
+    691030.0,
+    5335990.0,
+    691300.0,
+    5336390.0
+   ],
+   "w": 1350,
+   "h": 2000,
+   "sha256": "51ef9b08309777aa1ca3fb59cb064bd68b5aec9af7a572baa0bb4aef90c8fd27"
+  },
+  {
+   "file": "chunk_02000_00000.png",
+   "bbox_epsg25832": [
+    690630.0,
+    5335710.0,
+    691030.0,
+    5335990.0
+   ],
+   "w": 2000,
+   "h": 1400,
+   "sha256": "80fd7ba2f5306d2c4f552834bfe9db270d66805659cd4faf2b0c1e1675006e82"
+  },
+  {
+   "file": "chunk_02000_02000.png",
+   "bbox_epsg25832": [
+    691030.0,
+    5335710.0,
+    691300.0,
+    5335990.0
+   ],
+   "w": 1350,
+   "h": 1400,
+   "sha256": "bf9d785e46875f5baa419a6bcaaf1b698362e52699e9a9822fba14577225c499"
+  }
+ ],
+ "license": "CC BY 4.0, Bayerische Vermessungsverwaltung (geodaten.bayern.de)",
+ "bbox_local": [
+  -390.0,
+  -350.0,
+  230.0,
+  280.0
+ ],
+ "downloaded": "2026-12-16T15:56:06Z"
+}

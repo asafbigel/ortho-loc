@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><title>Ortho-Loc · מיקום LiDAR על תצלום אווירי</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<header id="top">
+ <div class="brand"><b>Ortho-Loc</b><span id="subt">מיקום סריקת LiDAR על תצלום אווירי</span></div>
+ <div id="pipe" title="שלבי ה-pipeline — לחיצה מציגה/מסתירה את השכבה של השלב במפה">
+  <button class="pill" data-st="bev" data-tog="scan"><i>1</i>BEV סריקה</button>
+  <button class="pill" data-st="map" data-tog="mapwin"><i>2</i>שכבות מפה</button>
+  <button class="pill" data-st="coarse" data-tog="heat"><i>3</i>FFT coarse</button>
+  <button class="pill" data-st="cand" data-tog="cand"><i>4</i>מועמדים</button>
+  <button class="pill" data-st="fine" data-tog="fine"><i>5</i>עידון fine</button>
+  <button class="pill" data-st="score"><i>6</i>ציון ובחירה</button>
+  <button class="pill" data-st="gt" data-tog="gtline"><i>7</i>מול GT</button>
+ </div>
+ <div id="status"><span id="spin"></span><span id="stxt">מוכן</span><span id="dev" class="tag"></span></div>
+</header>
+<main>
+<aside id="side">
+
+<div id="sbanner" class="note" hidden style="margin:8px;padding:8px 10px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#78350f;font-size:13px"><b>דמו סטטי (GitHub Pages):</b> התוצאות מחושבות מראש עבור סריקות נבחרות. הזזת ההשערה מוצמדת לנקודה המחושבת הקרובה (רשת 5×5, צעד 10 מ׳ סביב ה-GT), וה-heatmap והמועמדים הם של הנקודה הזו. ללא אצווה וללא ציון חי. להרצה חיה מלאה (גרירה חופשית, אצווה, GPU/CPU): <a id="cslink" href="https://codespaces.new/asafbigel/ortho-loc?quickstart=1" target="_blank">פתיחה ב-Codespaces</a> או הרצה מקומית (ראו README).</div>
+<section class="card" id="c-scan"><h2><i>1</i>בחירת סריקה</h2><div class="cb">
+ <div class="row"><label class="grow">אזור / מאגר נתונים <select id="area"></select></label></div>
+ <div id="anote" class="note" hidden></div>
+ <div id="fstat" class="muted"></div>
+ <div class="row"><label>מאגר <select id="pool"><option value="val">val</option><option value="train">train</option><option value="all">train+val</option></select></label>
+  <label class="chk"><input type="checkbox" id="qonly"> רק queries של ה-benchmark</label></div>
+ <div id="pnote" class="note"></div>
+ <input id="fslider" type="range" min="0" max="0" value="0">
+ <div class="row"><button id="prev" title="← או ,">◀ הקודם</button><button id="next" title="→ או .">הבא ▶</button><button id="rndf">🎲 פריים אקראי</button></div>
+ <div class="row"><input id="tsin" class="ltr grow" placeholder="timestamp (או סופו)"><button id="go">עבור</button></div>
+ <div id="finfo" class="finfo"></div>
+ <div class="row"><label>נקודות הסריקה במפה <select id="ptsmode"><option value="sub">חלק (מדולל)</option><option value="all">כל הנקודות</option><option value="off">בלי נקודות (heatmap בלבד)</option></select></label></div>
+ <div class="hint" id="trajhint">אפשר ללחוץ על המסלול במפה (כחול = train, כתום = val).</div>
+</div></section>
+
+<section class="card" id="c-prior"><h2><i>2</i>השערה ראשונית (prior)</h2><div class="cb">
+ <div class="hint">ההשערה היא <b>מרכז גריד החיפוש</b> (ריבוע כחול מקווקו + ⊕). גררו את ה-⊕ במפה, או לחצו "קבע בלחיצה". הגריד וה-heatmap תמיד מחושבים סביבה.</div>
+ <div class="grid2">
+  <label>x [m] <input id="px" type="number" step="1"></label><label>y [m] <input id="py" type="number" step="1"></label>
+  <label>yaw [°] <input id="pyaw" type="number" step="1"></label><label>רדיוס חיפוש [m] <input id="prad" type="number" value="30" min="1"></label>
+  <label>טווח yaw ±[°] <input id="pyr" type="number" value="20" min="0" max="180" title="180 = כל הזוויות"></label>
+  <label>coarse res <select id="cres"><option>0.5</option><option>1.0</option></select></label>
+ </div>
+ <div id="pdelta" class="delta"></div>
+ <div class="row"><button id="setprior">⊕ קבע בלחיצה על המפה</button><button id="prior2scan" title="מרכז ו-yaw של ההשערה = מיקום הסריקה הנוכחי (הסמן הסגול)">⊕ ← הסריקה</button><button id="prior2gt">⊕ ← GT</button><button id="priornoise" title="GT + רעש אחיד לפי הערכים למטה">⊕ ← GT + רעש</button></div>
+ <div class="row"><label class="chk"><input type="checkbox" id="link" checked> גרירת/סיבוב הסריקה מזיזים גם את ההשערה</label></div>
+ <div class="row"><label class="chk"><input type="checkbox" id="auto" checked> הרץ מחדש אוטומטית כשההשערה זזה</label></div>
+ <details><summary>רעש אקראי (לניסויים ולאצווה)</summary>
+  <div class="grid2"><label>מיקום ±[m] <input id="nerr" type="number" value="20"></label><label>זווית ±[°] <input id="nyaw" type="number" value="15"></label></div>
+  <label>אתחול ההשערה בבחירת פריים <select id="pinit"><option value="gt">ב-GT</option><option value="noise">GT + רעש</option><option value="keep">השאר במקום</option></select></label>
+ </details>
+</div></section>
+
+<section class="card" id="c-run"><h2><i>3</i>הרצה</h2><div class="cb">
+ <label>מודל / שכבות מפה <select id="variant" class="grow"></select></label>
+ <div id="vinfo" class="vinfo"></div>
+ <details id="provd"><summary>🔒 אימות: המודל המקורי לא השתנה</summary><div id="prov"></div></details>
+ <div class="row resrow"><label>משאבים <select id="rdev"></select></label><label title="torch intra-op threads (משפיע בעיקר על CPU)">threads <input id="thr" type="number" min="1" style="width:56px"></label></div>
+ <div id="rinfo" class="hint"></div>
+ <div class="row"><button id="run" class="primary" title="מקש R">▶ מקם (localize)</button><button id="rnd">🎲 סריקה + השערה אקראיות</button></div>
+ <div class="row"><button id="refine" title="חיפוש צר (±3 m, ±3°) סביב הסמן הסגול">שפר מהמיקום הנוכחי</button>
+  <label class="chk"><input type="checkbox" id="fine" checked> שלב עידון fine (0.25 m)</label>
+  <label>k <input id="kc" type="number" value="5" min="1" max="20" style="width:46px"></label></div>
+ <div id="stale" class="stale" hidden>⚠ ההשערה זזה מאז ההרצה האחרונה — התוצאות למטה לא מעודכנות. לחצו "מקם".</div>
+</div></section>
+
+<section class="card" id="c-res"><h2><i>4</i>תוצאות לפי שלב</h2><div class="cb">
+ <div id="kpi" class="kpi empty">עוד לא הורץ. בחרו סריקה והשערה ולחצו "מקם".</div>
+ <div class="stage" id="st-bev"><h3><i>1</i>BEV של הסריקה<em></em></h3><div class="sb"></div></div>
+ <div class="stage" id="st-map"><h3><i>2</i>חלון שכבות המפה<em></em></h3><div class="sb"></div></div>
+ <div class="stage" id="st-coarse"><h3><i>3</i>חיפוש FFT coarse (heatmap)<em></em></h3><div class="sb"></div></div>
+ <div class="stage" id="st-cand"><h3><i>4</i>מועמדים (top-k, NMS 8 m)<em></em></h3><div class="sb"></div></div>
+ <div class="stage" id="st-fine"><h3><i>5</i>עידון fine<em></em></h3><div class="sb"></div></div>
+ <div class="stage" id="st-score"><h3><i>6</i>ציון ובחירה<em></em></h3><div class="sb"></div></div>
+ <div class="stage" id="st-gt"><h3><i>7</i>שגיאה מול GT<em></em></h3><div class="sb"></div></div>
+</div></section>
+
+<section class="card" id="c-man"><h2><i>5</i>הזזה ידנית וציון חי</h2><div class="cb">
+ <div class="hint">גררו את הסמן הסגול (הסריקה). סיבוב: <kbd>Q</kbd>/<kbd>E</kbd> (2°, עם <kbd>Shift</kbd> 0.2°) או הסליידר.</div>
+ <input id="myaw" type="range" min="-180" max="180" step="0.5">
+ <div class="row"><button id="togt">שים סריקה ב-GT</button><button id="place">שים סריקה בלחיצה</button></div>
+ <div id="minfo"></div>
+</div></section>
+
+<section class="card" id="c-batch"><h2><i>6</i>אצווה</h2><div class="cb">
+ <div class="grid2"><label>N <input id="bn" type="number" value="20" min="1"></label><label>seed <input id="bseed" type="number" value="0"></label></div>
+ <div class="row"><label class="chk"><input type="checkbox" id="bfix"> רק הסריקה הנבחרת</label>
+  <label class="chk" title="כל הפריימים במאגר, פעם אחת כל אחד (val = 1779 ≈ 30 שנ')"><input type="checkbox" id="bevery"> כל הפריימים במאגר</label></div>
+ <div class="hint">דוגם מהמאגר שבשלב 1. ה-prior של כל ניסוי = GT + רעש (שלב 2), עם הרדיוס, טווח ה-yaw וה-coarse res שבשלב 2.</div>
+ <div class="row" id="bvars"><span class="muted">מודלים:</span></div>
+ <div class="hint">סמנו כמה מודלים כדי להשוות: כולם רצים על <b>אותם פריימים ואותן השערות</b> (אותו seed).</div>
+ <div class="row" id="bdevs"><span class="muted">משאבים:</span></div>
+ <div class="grid2"><label title="רשימת מספרי threads ל-CPU, למשל 1,2,4,8 — ריצה לכל ערך">threads (CPU) <input id="bthr" placeholder="ברירת מחדל: כמו בשלב 3"></label><label title="threads שטוענים סריקות ובונים BEV במקביל להתאמה">prefetch workers <input id="bwork" type="number" value="6" min="1" max="32"></label></div>
+ <div class="hint">זמני ריצה: <b>match</b> = חיפוש FFT + עידון על המכשיר (מסונכרן); <b>prep</b> = טעינה מהדיסק + BEV (במקביל ב-workers); <b>fps</b> = סריקות/שנייה בפועל. לפני כל הגדרה רצה סריקת חימום שלא נספרת; טעינת שכבות המפה למכשיר לא נספרת.</div>
+ <div class="row"><button id="brun" class="primary">▶ הרץ אצווה</button><button id="bjson" disabled>⬇ JSON</button></div>
+ <div id="bcmp"></div><div id="bsum"></div><canvas id="bhist" hidden></canvas>
+ <div class="tblwrap"><table id="btbl"><thead><tr><th>#</th><th>ts</th><th>err m</th><th>err °</th><th>margin</th><th>ms</th></tr></thead><tbody id="btab"></tbody></table></div>
+</div></section>
+
+<section class="card" id="c-lay"><h2><i>7</i>תצוגת מפה</h2><div class="cb">
+ <div class="row"><label class="chk"><input type="checkbox" class="ov" value="seg"> סגמנטציה (UNet)</label>
+  <label class="chk"><input type="checkbox" class="ov" value="layer_free"> free</label>
+  <label class="chk"><input type="checkbox" class="ov" value="layer_high"> high</label>
+  <label class="chk"><input type="checkbox" class="ov" value="layer_mark"> mark</label></div>
+ <label>שקיפות שכבות <input id="ovop" type="range" min="0.1" max="1" step="0.05" value="0.7"></label>
+ <label>שקיפות heatmap <input id="heatop" type="range" min="0.1" max="1" step="0.05" value="0.75"></label>
+ <div class="row"><label class="chk"><input type="checkbox" id="showtraj" checked> מסלול</label><label class="chk"><input type="checkbox" id="showq" checked> queries</label>
+  <label class="chk"><input type="checkbox" id="showbatch" checked> תוצאות אצווה</label></div>
+ <div class="hint">קיצורים: <kbd>←</kbd>/<kbd>→</kbd> פריים, <kbd>R</kbd> מקם, <kbd>V</kbd> תצוגת רחוב, <kbd>Q</kbd>/<kbd>E</kbd> סיבוב, <kbd>Esc</kbd> ביטול מצב לחיצה.</div>
+</div></section>
+<section class="card" id="c-sv"><h2><i>8</i>תצוגת רחוב (Google)</h2><div class="cb">
+ <label>נקודה <select id="svsrc"><option value="pose">מיקום הסריקה (הסמן הסגול)</option><option value="prior">מרכז ההשערה ⊕</option><option value="pick">נקודה שנבחרה במפה</option></select></label>
+ <div class="row"><button id="svpick" title="לחצו על המפה כדי לבחור נקודה (Esc לביטול)">📍 בחר נקודה במפה</button>
+  <label class="chk" title="הכיוון של הסריקה (yaw) → heading ב-Street View"><input type="checkbox" id="svhead" checked> בכיוון הנסיעה</label></div>
+ <div class="row"><button id="svlive" class="primary" title="מקש V">▣ תצוגה חיה בצד</button><button id="svtab">🔗 Street View בכרטיסייה חדשה</button><button id="gmtab">🗺 Google Maps (לוויין)</button></div>
+ <label class="chk"><input type="checkbox" id="svfollow" checked> התצוגה החיה עוקבת אחרי הנקודה (בגרירה/מעבר פריים)</label>
+ <div id="svinfo" class="hint"></div>
+ <div class="hint">⚠ הקואורדינטות נשלחות ל-Google מהדפדפן. צילומי Street View הם מתאריכים אחרים (לא נובמבר 2020 של Boreas ולא התצלום של 2020), ולכן ייתכנו הבדלים. אם אין פנורמה בנקודה, Google תציג את הקרובה ביותר או הודעת שגיאה. ההמרה local→WGS84: <span id="svcrs">EPSG:2958</span>, שארית affine ≤<span id="svres">?</span> m.</div>
+</div></section>
+<div class="foot" id="foot">סריקות ו-GT של test לא נטענים (השרת מחזיר 403; האזור מוצלל במפה).</div>
+</aside>
+
+<div id="mapwrap"><div id="map"></div><canvas id="scan"></canvas>
+ <div id="mode" hidden></div>
+ <div id="legend" class="mapbox">
+  <div class="lh">מקרא <button id="legx" title="הסתר/הצג">–</button></div>
+  <div id="legb">
+  <div><span class="sw ring" style="border-color:#16c60c"></span>GT</div>
+  <div><span class="sw dot" style="background:#a020f0"></span>הסריקה (ניתן לגרירה)</div>
+  <div><span class="sw sq"></span>השערה (prior) ⊕ + אזור חיפוש</div>
+  <div><span class="sw dot" style="background:#ff2d2d"></span>הערכה סופית</div>
+  <div><span class="sw ring" style="border-color:#ff8c00"></span>שיא coarse → <span class="sw dot" style="background:#ff8c00"></span>אחרי עידון</div>
+  <div><span class="sw line"></span>שגיאה מול GT</div>
+  <div class="lsub">נקודות: <span class="sw dot" style="background:#ff3b30"></span>גבוה &gt;2m <span class="sw dot" style="background:#ffcc00"></span>נמוך <span class="sw dot" style="background:#00e5ff"></span>סימון <span class="sw dot" style="background:#ddd"></span>קרקע</div>
+  <div class="lsub" id="legtraj">מסלול: <span class="sw bar" style="background:#3b82f6"></span>train <span class="sw bar" style="background:#f59e0b"></span>val <span class="sw bar" style="background:#666"></span>test (חסום)</div>
+  <div id="heatleg" hidden><div class="lsub">heatmap (max על yaw):</div><div class="cbar"></div><div class="cbl"><span id="hlo"></span><span id="hhi"></span></div></div>
+  </div>
+ </div>
+ <div id="toasts"></div>
+ <div id="svbox" class="mapbox" hidden><div class="svh"><b>Street View</b><span id="svcap" class="muted ltr"></span><span class="grow"></span><button id="svopen" title="פתח בכרטיסייה חדשה">↗</button><button id="svclose" title="סגור (V)">✕</button></div>
+  <iframe id="svframe" referrerpolicy="no-referrer-when-downgrade" allowfullscreen loading="lazy"></iframe></div>
+</div>
+</main>
+<script src="leaflet.js"></script>
+<script>window.ORTHO_STATIC=1;window.ORTHO_DEFAULT_AREA="toronto_full"</script><script src="explorer.js"></script>
+</body></html>
