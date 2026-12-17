@@ -74,6 +74,9 @@ def main():
         for _ in range(B):
             r2, c2 = centers[rng.integers(len(centers))]
             r, c = int(np.clip(2 * r2 - T // 2 + rng.integers(-64, 64), 0, H - T)), int(np.clip(2 * c2 - T // 2 + rng.integers(-64, 64), 0, W - T))
+            # The labels have half the image resolution. Start on an even
+            # pixel so each pooled 2x2 logit cell matches its label exactly.
+            r, c = r - r % 2, c - c % 2
             x = ortho[r:r + T, c:c + T].astype(np.float32)
             y = lab_tr[r // 2:r // 2 + T // 2, c // 2:c // 2 + T // 2]
             k = rng.integers(4)

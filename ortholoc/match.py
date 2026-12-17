@@ -61,7 +61,15 @@ def rotate_bev(B, yaws):
     theta = torch.zeros(Y, 2, 3, dtype=B.dtype, device=B.device)
     theta[:, 0, 0], theta[:, 0, 1], theta[:, 1, 0], theta[:, 1, 1] = c, -s, s, c
     grid = F.affine_grid(theta, (Y, B.shape[0], B.shape[1], B.shape[2]), align_corners=False)
-    return F.grid_sample(B[None].expand(Y, -1, -1, -1), grid, mode="bilinear", align_corners=False)
+    rotated = F.grid_sample(B[None].expand(Y, -1, -1, -1), grid, mode="bilinear", align_corners=False)
+    # Bilinear resampling on a discrete lattice is not mass-preserving.
+    # Keep the original per-channel mass (including the sparse-channel cap
+    # applied by the caller), so a constant map gives a yaw-independent score.
+    # The scan loaders supply circular support within the square BEV.
+    mass = rotated.sum(dim=(-2, -1), keepdim=True)
+    target = B.sum(dim=(-2, -1), keepdim=True)[None]
+    scale = torch.where(mass > 0, target / mass.clamp_min(torch.finfo(B.dtype).tiny), 0.0)
+    return rotated * scale
 
 
 def correlate(Mw, Sy, w):
@@ -181,6 +189,8 @@ def need_bevs(stages, w=WEIGHTS):
 
 def localize(scan_points, prior: Prior, stages, w=WEIGHTS, k=5, refine_radius=3.0, refine_yaw_deg=3.0, rank="fine", alpha=1.0, bevs=None):
     """Coarse-to-fine. stages: list of (MapLayers, yaw_step_deg[, weights]). Returns pose, candidates, timings."""
+    if not stages or k < 1:
+        raise ValueError("localize requires at least one stage and k >= 1")
     t0 = time.perf_counter()
     cache = dict(bevs or {})  # optional precomputed {res: bev} (must use need_bevs() semantics)
 
@@ -207,7 +217,7 @@ def localize(scan_points, prior: Prior, stages, w=WEIGHTS, k=5, refine_radius=3.
         rad, yr = 2.5 * m.res, math.radians(ys) * 1.5
     refined = [(*c, bs, cd[3]) for c, bs, cd in zip(cur, best_s, cands)]
     times["total"] = time.perf_counter() - t0
-    if rank == "coarse":
+    if len(stages) == 1 or rank == "coarse":
         key = lambda t: t[4]
     elif rank == "sum":
         key = lambda t: t[3] + alpha * t[4]

@@ -48,17 +48,24 @@ class Level:
         self.keys, self.mean, self.inv, self.size = g["keys"], g["mean"].astype(float), g["inv"].astype(float), size
 
     def lookup(self, w):
+        if not len(self.keys):
+            return np.zeros(len(w), dtype=np.int64), np.zeros(len(w), dtype=bool)
         k = pack(np.floor(w / self.size).astype(np.int64))
         ids = np.minimum(np.searchsorted(self.keys, k), len(self.keys) - 1)
         return ids, self.keys[ids] == k
 
     def score(self, w):
+        if not len(self.keys) or not len(w):
+            return 0.0
         ids, ok = self.lookup(w)
         d = w - self.mean[ids]
         q = np.einsum("ni,nij,nj->n", d, self.inv[ids], d)
         return float(np.where(ok, np.exp(-0.5 * q), 0.0).mean())
 
     def refine(self, q, T, iters):
+        if not len(self.keys) or not len(q):
+            return T.copy(), 0
+
         def at(T):
             w = q @ T[:3, :3].T + T[:3, 3]
             ids, ok = self.lookup(w)

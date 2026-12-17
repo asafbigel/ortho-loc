@@ -131,7 +131,7 @@ def angdiff(a_, b_):
 
 
 rng = np.random.default_rng(a.seed)
-draws = rng.uniform(-1, 1, (len(keys), len(radii), 3))  # same unit draws for all radii -> nested priors
+draws = rng.uniform(-1, 1, (len(keys), 3))  # same unit draw per frame for every radius
 rows = []
 pool = ThreadPoolExecutor(a.workers)
 futs = {}
@@ -145,7 +145,7 @@ for i, ts in enumerate(keys):
     gx, gy = map(float, q["gt_xy"])
     gyaw = float(q["gt_yaw"])
     for ri, R in enumerate(radii):
-        d = draws[i, ri]
+        d = draws[i]
         full = a.yaw_range >= 180
         pr = match.Prior(gx + d[0] * a.pos_frac * R, gy + d[1] * a.pos_frac * R, R, gyaw + math.radians(d[2] * a.yaw_err),
                          math.pi if full else math.radians(a.yaw_range))
