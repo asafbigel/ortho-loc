@@ -1,0 +1,47 @@
+id: C-0152
+text: 'Ortho-FFT sub-metre error is mostly the orthophoto''s own smooth local displacement: FFT error
+  vectors correlate with ortho-vs-GT structure offsets (val r=0.84/0.72 per frame, 0.91/0.96 per 100 m
+  block). An offline map-only displacement field (ortho vs ALS) applied to the FFT pose raises val <1
+  m/5deg from 44.5% to 70.2% and <0.5 m from 13.7% to 44.2% (median 0.90->0.46 m) at ~0 runtime cost,
+  close to runtime dt/NDT refinement (75.8%/73.5%); ceiling without fixing gross ~74.5%. The displacement
+  is not height-dependent (per-object LOO: height model 0.64 m vs constant 0.60 m, n=174), i.e. a smooth
+  georeferencing/mosaic warp rather than building relief in this low-rise corridor. Boreas GT agrees with
+  ALS up to a constant world-frame datum shift ~(+0.37,-0.07) m, matching pf-lab''s independent (+0.42,-0.05).'
+type: preliminary
+scope: Boreas Toronto, ortho 2020 8cm, val (1779) / train (969)
+algorithms:
+- ortho-fft
+evidence:
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/relief_correction.json
+  sha256: 5f5d4f2b74387adbb137e80675f7eeaf4f38506599d3e6eff463846e5d8de34e
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/bias_val.json
+  sha256: 34bf1ced6c48eeacdce59f32fb70e32a98c8e98e5cc7f274087fe6d9bc2ef0c7
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/bias_train.json
+  sha256: 8b4bf42b2ab7715c90d768fecbdc600b167dbc8ac7d5897e5184e4ba0c109245
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/relief_buildings.json
+  sha256: 24cf2bfad71385dc3557be6949eee4f63edafd5aeb420730f577e380b3e0b9b0
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/tools/check_relief.py
+  sha256: f6a67cc779fce053856e83cbd1989dea43f716173ad7812cdc0e7a3ed49e1b2b
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/tools/check_bias.py
+  sha256: 7d1a90b63c3d274d10dd61dce38092611ff810d97f9a1dc683c5991c8adea35a
+n_independent: null
+confidence: medium
+split_exposure: val
+supersedes: null
+created_by: copilot-session-1558718f
+created: '2026-12-16T12:57:33Z'
+reviewed_by: null
+history: []
+domains:
+- localization
+studies:
+- R3
+outcome: positive
+conditions: ortho FFT pose; offline field D = ortho-structure vs ALS-structure, 60 m windows on 20 m grid,
+  Gaussian sigma 25 m; no scans/GT used for D
+refs:
+  results:
+  - /home/asafb2/projects/lidar-pf-lab/docs/ai-work/20261106T113658Z-global-offset-3dbd1f4e.md
+summary_he: רוב השגיאה התת-מטרית של FFT מול התצלום היא עיוות מקומי חלק של התצלום עצמו (לא תלוי גובה),
+  ולא כשל של ה-matcher; כיול מראש מול ALS מעלה val מ-44.5% ל-70.2% עד 1 מ' בעלות ריצה ~0. GT תואם ALS
+  עד היסט datum קבוע ~0.37 מ' מזרחה.

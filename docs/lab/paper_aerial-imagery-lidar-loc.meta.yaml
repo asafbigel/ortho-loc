@@ -1,0 +1,11 @@
+key: aerial-imagery-lidar-loc
+local_pdf: /home/asafb2/סקירה ספרותית/Aerial Imagery based LIDAR Localization for Autonomous Vehicles.pdf
+title: Aerial Imagery based LIDAR Localization for Autonomous Vehicles
+role: related
+algorithms:
+- cross-view
+note: ''
+pages: 7
+sha256: 408e611bf51e113a540e0d2817b6c1638f0e55343ab1a630e553cf0c134ca926
+bytes: 3226187
+added: '2026-12-06T11:19:10Z'

@@ -1,0 +1,25 @@
+id: H-0017
+statement: A ground Boreas scan can be localized (3DoF x,y,yaw; <1 m, <5 deg) against an offline-processed
+  aerial orthophoto of Toronto (road/curb/marking/building-edge layers + distance transforms) by BEV FFT
+  correlation + 2D chamfer refinement, reaching >=70% of fastR-on-ALS success on val with a prior window
+  (50 m, +-20 deg) at <=0.5 s single-thread CPU and a map >=10x smaller than the ALS map.
+mechanism: Curbs, road edges, lane markings (ground intensity) and building walls seen by the car have
+  direct 2D counterparts in the orthophoto; BEV FFT search over yaw is cheap on a 2D raster.
+competing_explanations: []
+falsifying_experiment: val success with prior <50% of fastR-ALS, or no-prior recall@100 near chance, or
+  single-thread latency >2 s
+expected_outcome: 'with prior: 60-90% of ALS success; no-prior: much weaker due to relief displacement,
+  trees, 2020 vs 2022-23 change'
+decision_value: ''
+cost: 'medium: data download + segmentation offline + ~1 week dev'
+algorithms:
+- cross-view
+status: open
+runs: []
+created_by: copilot-1558718f
+created: '2026-12-16T07:50:43Z'
+studies:
+- R1
+summary_he: 'בודקים אם תצלום אווירי מעובד (כבישים, שפות, סימונים, קירות) יכול להחליף את ענן ה-ALS לאיתור
+  סריקת Boreas בטורונטו; מודדים הצלחה וזמן מול fastR על ALS על val, עם ובלי prior. מכריע: הצלחה ≥70% מזו
+  של ALS עם prior וזמן ≤0.5 ש'' על thread אחד.'

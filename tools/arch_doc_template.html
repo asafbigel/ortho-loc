@@ -1,0 +1,304 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<title>ארכיטקטורת רשת הסגמנטציה של Ortho-Loc</title>
+<style>
+body{font-family:"Segoe UI","Noto Sans Hebrew",Arial,sans-serif;max-width:1100px;margin:0 auto;padding:24px 28px 80px;line-height:1.65;color:#1d2330;background:#fbfbfd}
+h1{font-size:30px;margin:0 0 4px}h2{margin-top:46px;border-bottom:2px solid #d8dde8;padding-bottom:6px}h3{margin-top:26px;color:#2c3e66}
+.sub{color:#5a6275;margin-bottom:18px}
+code,.ltr{direction:ltr;unicode-bidi:embed;font-family:Consolas,monospace;font-size:.92em;background:#eef1f6;padding:1px 5px;border-radius:4px}
+pre{direction:ltr;text-align:left;background:#1e2430;color:#e8ecf3;padding:14px 16px;border-radius:8px;overflow:auto;font-size:13px;line-height:1.5}
+table{border-collapse:collapse;margin:12px 0;font-size:14px;width:100%}th,td{border:1px solid #d5dae4;padding:5px 8px;text-align:center}th{background:#eef1f6}
+td:nth-child(2){text-align:right}
+figure{margin:16px 0;text-align:center}figure img{max-width:100%;border:1px solid #d5dae4;border-radius:6px;background:#fff}
+figcaption{font-size:13.5px;color:#4a5263;margin-top:6px}
+.card{background:#fff;border:1px solid #d8dde8;border-radius:10px;padding:14px 18px;margin:14px 0;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.tldr{background:#eef6ff;border-color:#b6d4f5}.warn{background:#fff6e8;border-color:#f0cf95}.ok{background:#eefaf0;border-color:#a8dcb3}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.grid figure{margin:0}
+.kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}.kpi div{background:#fff;border:1px solid #d8dde8;border-radius:10px;padding:10px;text-align:center}
+.kpi b{display:block;font-size:24px;color:#2c3e66}
+nav.toc{background:#fff;border:1px solid #d8dde8;border-radius:10px;padding:10px 18px;columns:2;font-size:14.5px}nav.toc a{color:#2c3e66;text-decoration:none}
+.eq{direction:ltr;text-align:center;font-family:Cambria,"Times New Roman",serif;font-size:17px;margin:10px 0}
+small.src{color:#6b7385}
+</style></head><body>
+<h1>ארכיטקטורת רשת הסגמנטציה של Ortho-Loc</h1>
+<div class="sub">מסמך ארכיטקטורה מלא: מה נכנס, מה קורה בכל שכבה, מה יוצא, איך אומנה ואיך התוצר משמש את המיקום. כל המספרים נמדדו על המודל עצמו (<code>seg_model.pt</code>, sha256 <code>045d5c81…</code>). המסמך נבנה ב-2026-12-17.</div>
+
+<div class="card tldr"><b>בקצרה.</b> זו רשת <b>U-Net</b>. ה-encoder שלה הוא <b>ResNet34</b> שאומן מראש על ImageNet, וה-decoder שלה קל ומאותחל אקראית. היא מקבלת תצלום אוויר צבעוני ברזולוציה של 25 ס"מ לפיקסל. לכל פיקסל היא מחזירה <b>4 הסתברויות</b>: קרקע, עצם נמוך (0.4–2.5 מ'), בניין, ועצם גבוה שאינו בניין (בעיקר עצים). התוויות לאימון הגיעו מה-ALS של אזור ה-<b>train</b> בלבד. הרשת רצה <b>פעם אחת, אופליין</b>, על כל המפה. ההסתברויות הופכות ל-3 שכבות log-likelihood, ואותן ה-matcher המהיר משווה ל-BEV של הסריקה. <b>בזמן ריצה הרשת לא מופעלת בכלל.</b></div>
+<div class="kpi"><div><b>{{P_TOTAL}}</b>פרמטרים</div><div><b>{{GMAC1024}}</b>GMAC לאריח 1024² (256×256 מ')</div><div><b>45 / 44</b>שכבות conv / BatchNorm</div><div><b>318 ש'</b>אימון: 2,500 צעדים על GPU</div></div>
+
+<nav class="toc"><b>תוכן</b><br>
+<a href="#s1">1. איפה הרשת יושבת במערכת</a><br><a href="#s2">2. הקלט</a><br><a href="#s3">3. תמונת-על: מבנה ה-U</a><br><a href="#s4">4. ה-Encoder ‏(ResNet34)</a><br>
+<a href="#s5">5. ה-Decoder ו-skip connections</a><br><a href="#s6">6. ראש הסיווג והפלט</a><br><a href="#s7">7. טבלת שכבות מלאה</a><br><a href="#s8">8. שדה ראייה (receptive field)</a><br>
+<a href="#s9">9. מסע של תמונה אחת דרך הרשת</a><br><a href="#s10">10. האימון: תוויות, loss, אופטימיזציה</a><br><a href="#s11">11. הסקה על כל המפה</a><br>
+<a href="#s12">12. מהסתברויות לשכבות התאמה</a><br><a href="#s13">13. איכות, חולשות וגבולות</a><br><a href="#s14">14. החלטות תכנון וחלופות</a><br><a href="#s15">15. קבצים ושחזור</a><br><a href="#s16">16. מילון מונחים</a></nav>
+
+<h2 id="s1">1. איפה הרשת יושבת במערכת</h2>
+<p>במערכת יש שני עולמות נפרדים:</p>
+<ul>
+<li><b>אופליין, פעם אחת לכל אזור, על חומרה חזקה.</b> מתחילים מתצלום אוויר ברזולוציה של 8 ס"מ ומקטינים אותו ל-25 ס"מ. הרשת מפיקה ממנו מפה של 4 הסתברויות לכל פיקסל, ומהמפה הזו בונים שכבות <code>L_free</code>, <code>L_high</code> ו-<code>L_mark</code> ב-3 רזולוציות.</li>
+<li><b>בזמן ריצה, לכל סריקה, על חומרה חלשה.</b> סריקת ה-LiDAR נהפכת ל-BEV עם 3 ערוצים. ה-BEV עובר FFT correlation מול השכבות, coarse→fine על פני זוויות yaw, ולבסוף אפשר לעדן עם NDT או 2D.</li>
+</ul>
+<p>מכאן שתי השלכות:</p>
+<ul>
+<li>אפשר לשפר את הרשת בלי לגעת בזמן הריצה.</li>
+<li>הרשת יכולה להיות כבדה יחסית. הדבר היחיד שחשוב הוא שה<b>שכבות</b> שהיא מייצרת יהיו נכונות.</li>
+</ul>
+<pre>ortho 8 cm (RGB) ──INTER_AREA ×½──▶ 0.25 m RGB ──UNet (offline, tiles 1024)──▶ P[4,H,W] float16
+      P ──log-likelihood──▶ L_free, L_high (+ L_mark from top-hat) ──pool──▶ 0.25 / 0.5 / 1.0 m layers
+runtime:  scan ──BEV(3ch)──▶ FFT match vs layers (yaw sweep, coarse→fine) ──▶ pose (x, y, yaw) ──[NDT/2D]──▶</pre>
+
+<h2 id="s2">2. הקלט</h2>
+<ul>
+<li><b>מקור:</b> אורתופוטו של העיר טורונטו משנת 2020, <code>cot_ortho_2020_color_8cm</code>, צבעוני ברזולוציה של 8 ס"מ. כבר בבנייה הוא מיושר למערכת הקואורדינטות המקומית של Boreas.</li>
+<li><b>הקטנה:</b> פי 2 עם <code>cv2.INTER_AREA</code>, שממצע בלוקים ולכן מונע aliasing. התוצאה היא 25 ס"מ לפיקסל, ובאזור ה-train/val מדובר ב-<span class="ltr">{{ORTHO_HW}}</span> פיקסלים (≈{{KM2}} קמ"ר). הרשת לא רואה את ה-8 ס"מ המקוריים. בחרנו ב-25 ס"מ כי זה מספיק לקצוות גגות ומדרכות, ומקטין את החישוב פי 4.</li>
+<li><b>נרמול:</b> לכל ערוץ <span class="ltr">(x − mean)/std</span> עם הסטטיסטיקה של ImageNet, <span class="ltr">mean = [0.485, 0.456, 0.406]·255</span> ו-<span class="ltr">std = [0.229, 0.224, 0.225]·255</span>. ה-encoder אומן על התפלגות כזו, ולכן חייבים לשמור עליה.</li>
+<li><b>גודל חלון:</b> באימון 512×512 פיקסלים (128×128 מ'), ובהסקה 1024×1024 (256×256 מ'). הרשת כולה קונבולוציונית, כך שהיא מקבלת כל גודל.</li>
+<li><b>מה לא נכנס:</b> אין לרשת גובה (DSM), אין ערוץ NIR, ואין מידע מה-LiDAR. כל מה שהיא "יודעת" על גובה היא מסיקה מצבע, מרקם, צל והקשר.</li>
+</ul>
+
+<h2 id="s3">3. תמונת-על: מבנה ה-U</h2>
+<p>ל-U-Net יש שני חצאים:</p>
+<ul>
+<li><b>ה-encoder, הצד היורד.</b> הוא מקטין את הרזולוציה פי 2 בכל שלב, 5 פעמים, עד פי 32, ובמקביל מגדיל את מספר הערוצים מ-3 ל-512. ככל שיורדים, כל "פיקסל" מייצג שטח גדול יותר ותוכן מופשט יותר: בהתחלה קצה או צבע, אחר כך גג משופע, ובסוף "שכונת בתים צמודים".</li>
+<li><b>ה-decoder, הצד העולה.</b> הוא מחזיר את הרזולוציה בהדרגה. בכל שלב הוא <b>מחבר</b> אליו את מפת המאפיינים של ה-encoder באותה רזולוציה. החיבור הזה נקרא skip connection, ומסומן בקווים האדומים בתרשים. כך הפלט משלב "מה זה" מהעומק עם "איפה בדיוק הקצה" מהשכבות הרדודות.</li>
+</ul>
+<div class="card" style="padding:6px">{{SVG}}</div>
+<p style="font-size:14px">המידות בתרשים הן לאריח הסקה של 1024×1024. הסימון "64 × 512²" פירושו 64 ערוצים על גריד של 512×512, ומתחתיו מופיע כמה מטרים מייצג כל תא.</p>
+
+<h3>הקוד המלא של הרשת (<code>tools/train_seg.py</code>)</h3>
+<pre>class UNet(nn.Module):
+    def __init__(self, nc=4):
+        r = torchvision.models.resnet34(weights="IMAGENET1K_V1")
+        self.l0 = nn.Sequential(r.conv1, r.bn1, r.relu)            # /2   64
+        self.l1 = nn.Sequential(r.maxpool, r.layer1)               # /4   64
+        self.l2, self.l3, self.l4 = r.layer2, r.layer3, r.layer4   # /8 128, /16 256, /32 512
+        def up(i, o):   # conv3x3-BN-ReLU ×2
+            return nn.Sequential(nn.Conv2d(i, o, 3, padding=1), nn.BatchNorm2d(o), nn.ReLU(inplace=True),
+                                 nn.Conv2d(o, o, 3, padding=1), nn.BatchNorm2d(o), nn.ReLU(inplace=True))
+        self.d3, self.d2, self.d1, self.d0 = up(512+256, 256), up(256+128, 128), up(128+64, 64), up(64+64, 32)
+        self.head = nn.Conv2d(32 + 3, nc, 3, padding=1)
+
+    def forward(self, x):
+        e0 = self.l0(x); e1 = self.l1(e0); e2 = self.l2(e1); e3 = self.l3(e2); e4 = self.l4(e3)
+        cat = lambda a, b: torch.cat([F.interpolate(a, size=b.shape[-2:], mode="bilinear"), b], 1)
+        d = self.d3(cat(e4, e3)); d = self.d2(cat(d, e2)); d = self.d1(cat(d, e1)); d = self.d0(cat(d, e0))
+        d = F.interpolate(d, size=x.shape[-2:], mode="bilinear")
+        return self.head(torch.cat([d, x], 1))      # 4 logits per 0.25 m pixel</pre>
+
+<h2 id="s4">4. ה-Encoder: ‏ResNet34 (‏{{P_ENC}} פרמטרים, {{ENC_PCT}}% מהרשת)</h2>
+<h3>4.1 הגזע (stem): ‏<code>l0</code></h3>
+<p>השלב הראשון הוא קונבולוציה של 7×7 עם צעד 2, מ-3 ל-64 ערוצים, ואחריה BatchNorm ו-ReLU. יש בו 9,536 פרמטרים. הפלט <code>e0</code> הוא 64 ערוצים בחצי רזולוציה, 0.5 מ' לתא. המסננים כאן הם גלאי קצוות וצבעים בכיוונים שונים, כמו שלומדים על ImageNet. אחרי האימון שלנו הם השתנו רק ב<b>כ-5%</b> (ראו 4.4), כלומר הם כלליים מספיק גם לתצלומי אוויר.</p>
+<h3>4.2 ארבעת שלבי ה-residual: ‏<code>layer1…layer4</code></h3>
+<p>כל שלב בנוי מ-<b>BasicBlock</b>-ים:</p>
+<div class="eq">y = ReLU( BN(conv3×3( ReLU(BN(conv3×3(x))) )) + shortcut(x) )</div>
+<ul>
+<li>ה-<b>shortcut</b> הוא בדרך כלל זהות, כלומר x עצמו.</li>
+<li>בבלוק הראשון של <code>layer2</code>, <code>layer3</code> ו-<code>layer4</code>, הקונבולוציה הראשונה היא עם צעד 2. לכן ה-shortcut שם הוא <span class="ltr">conv1×1/2 + BN</span>, כדי להתאים מידות.</li>
+<li>החיבור "+x" מאפשר לאמן עשרות שכבות בלי שהגרדיאנט ידעך. הבלוק צריך ללמוד רק <b>תיקון</b> לייצוג הקיים.</li>
+</ul>
+<table><tr><th>שלב</th><th>בלוקים</th><th>קונבולוציות 3×3</th><th>ערוצים</th><th>רזולוציה (אריח 1024)</th><th>מטר לתא</th><th>תפקיד מעשי</th></tr>
+<tr><td><code>maxpool + layer1</code> → e1</td><td>3</td><td>6</td><td>64</td><td>256²</td><td>1</td><td>מרקם: רעפים, אספלט, דשא, צמרת</td></tr>
+<tr><td><code>layer2</code> → e2</td><td>4</td><td>8</td><td>128</td><td>128²</td><td>2</td><td>חלקי עצמים: שיפוע גג, צל, פס מדרכה</td></tr>
+<tr><td><code>layer3</code> → e3</td><td>6</td><td>12</td><td>256</td><td>64²</td><td>4</td><td>עצמים שלמים: בית, שורת עצים, כביש</td></tr>
+<tr><td><code>layer4</code> → e4</td><td>3</td><td>6</td><td>512</td><td>32²</td><td>8</td><td>הקשר: "שכונת מגורים", "חניון", "פארק"</td></tr></table>
+<p>חשבון שכבות: 1 (conv1) + 32 קונבולוציות 3×3 + 3 קונבולוציות shortcut של 1×1 = 36 שכבות conv ב-encoder. מכאן השם "34": סופרים 33 שכבות conv בנתיב הראשי ועוד שכבת ה-FC של ImageNet, שאותה זרקנו.</p>
+<h3>4.3 למה encoder שאומן מראש?</h3>
+<ul>
+<li>יש לנו רק כ-0.39 קמ"ר של תוויות train, כ-1.56 מיליון תאים של 0.5 מ'. זה מעט מאוד לאמן מאפס 21 מיליון פרמטרים.</li>
+<li>האתחול מ-ImageNet נותן מראש גלאים טובים של קצוות, מרקמים וחלקי עצמים.</li>
+<li>האימון שלנו רק <b>מכוונן</b> אותם (fine-tune). כל המשקלים מתעדכנים, שום דבר לא קפוא.</li>
+</ul>
+<h3>4.4 כמה ה-encoder השתנה באימון? (מדוד)</h3>
+<p>השוואנו את המשקלים המקוריים (<code>resnet34-b627a593.pth</code>, ה-hash אומת) לאלה של המודל המאומן. המדד הוא השינוי היחסי <span class="ltr">‖W_after − W_before‖ / ‖W_before‖</span>, בממוצע על הטנזורים של כל שלב. הממוצע כולל גם את הסטטיסטיקות הרצות של BatchNorm, שמתעדכנות לתחום החדש.</p>
+<table style="width:60%;margin:auto"><tr><th>שלב</th><th>טנזורים</th><th>שינוי יחסי ממוצע</th></tr>{{ENC_CHANGE}}</table>
+<p><b>הפרשנות:</b> ככל שעמוק יותר, השינוי גדול יותר.</p>
+<ul>
+<li>המסננים הראשונים (<code>conv1</code>, 5%) כמעט לא זזו, כי קצה הוא קצה.</li>
+<li><code>layer4</code>, שמקודד "מה זה", נבנה כמעט מחדש עבור מבט מלמעלה.</li>
+<li>אף אחד מ-180 הטנזורים של ה-encoder לא נשאר זהה. מקור: <code>results/model_provenance.json</code>.</li>
+</ul>
+
+<h2 id="s5">5. ה-Decoder ו-skip connections (‏{{P_DEC}} פרמטרים)</h2>
+<p>ה-decoder בנוי מארבעה בלוקי <code>up</code> זהים במבנה. כל בלוק עושה שלושה דברים:</p>
+<ol>
+<li><b>הגדלה:</b> הפלט של השלב הקודם מוגדל פי 2 באינטרפולציה <b>bilinear</b>. זו פעולה קבועה, לא נלמדת, ולכן אין בה פרמטרים ואין בה ארטיפקטים של "לוח שחמט".</li>
+<li><b>שרשור (concat) בציר הערוצים</b> עם מפת ה-encoder באותה רזולוציה. למשל ב-<code>d3</code>: 512 ערוצים מ-e4 המוגדל ועוד 256 מ-e3, סך הכול 768.</li>
+<li><b>שתי קונבולוציות 3×3</b>, כל אחת עם BN ו-ReLU. הן "מערבבות" את הידע הסמנטי מלמטה עם הפרטים מהצד ומצמצמות את מספר הערוצים.</li>
+</ol>
+<table style="width:75%;margin:auto"><tr><th>בלוק</th><th>קלט (concat)</th><th>פלט</th><th>רזולוציה</th><th>פרמטרים</th></tr>
+<tr><td><code>d3</code></td><td>512 (e4↑) + 256 (e3) = 768</td><td>256</td><td>4 מ'</td><td>2,360,832</td></tr>
+<tr><td><code>d2</code></td><td>256 (d3↑) + 128 (e2) = 384</td><td>128</td><td>2 מ'</td><td>590,592</td></tr>
+<tr><td><code>d1</code></td><td>128 (d2↑) + 64 (e1) = 192</td><td>64</td><td>1 מ'</td><td>147,840</td></tr>
+<tr><td><code>d0</code></td><td>64 (d1↑) + 64 (e0) = 128</td><td>32</td><td>0.5 מ'</td><td>46,272</td></tr></table>
+<p><b>למה skip connections?</b></p>
+<ul>
+<li>ב-e4 תא אחד הוא 8×8 מ'. משם אי אפשר לשחזר קצה גג בדיוק של חצי מטר.</li>
+<li>המידע על המיקום המדויק של הקצה קיים ב-e0 וב-e1, אבל שם עוד אין הבנה מה זה.</li>
+<li>השרשור נותן ל-decoder את שניהם. בלי skip connections הפלט היה "כתמים" מטושטשים.</li>
+</ul>
+<p>ה-decoder <b>מאותחל אקראית</b>, ולכן לפני האימון הפלט אחיד וחסר משמעות (ראו האיור ב-§9 ובמצגת, שקף "אימון 4").</p>
+
+<h2 id="s6">6. ראש הסיווג (head) והפלט</h2>
+<ul>
+<li><b>הגדלה אחרונה:</b> <code>d0</code> (32 ערוצים, 0.5 מ') מוגדל ב-bilinear לרזולוציה המלאה של 0.25 מ'.</li>
+<li><b>טריק ה-RGB:</b> משרשרים אליו את <b>תמונת הקלט עצמה</b>, 3 הערוצים המנורמלים. זה skip connection חמישי, ישירות מהפיקסלים, וסך הכול יש 35 ערוצים. כך הקונבולוציה האחרונה יכולה "להצמיד" את גבול הבניין לקצה הצבע האמיתי ברזולוציה המלאה. אחרת הוא נשאר בדיוק של 0.5 מ' מאינטרפולציה.</li>
+<li><b>קונבולוציה אחרונה:</b> conv 3×3 מ-35 ל-4, עם 1,264 פרמטרים. היא מוציאה 4 <b>logits</b>, ציונים לא מנורמלים, לכל פיקסל.</li>
+<li><b>softmax:</b> ממיר את ה-logits להסתברויות שסכומן 1: <span class="ltr">p_k = e^{z_k} / Σ_j e^{z_j}</span>.</li>
+</ul>
+<p>4 המחלקות מוגדרות לפי גובה מעל פני הקרקע (nDSM) ממדידת ה-ALS:</p>
+<table style="width:85%;margin:auto"><tr><th>#</th><th>מחלקה</th><th>הגדרה בתוויות (תא של 0.5 מ')</th><th>משקל ב-loss</th></tr>
+<tr><td>0</td><td>קרקע</td><td>nDSM &lt; 0.4 מ'</td><td>{{CW0}}</td></tr>
+<tr><td>1</td><td>נמוך</td><td>0.4 ≤ nDSM &lt; 2.5 מ' (רכבים, שיחים, גדרות)</td><td>{{CW1}}</td></tr>
+<tr><td>2</td><td>בניין</td><td>רוב נקודות ה-ALS בתא מסווגות LAS 6 או 17 (בניין או גשר), ו-nDSM ≥ 1 מ'</td><td>{{CW2}}</td></tr>
+<tr><td>3</td><td>גבוה</td><td>nDSM ≥ 2.5 מ' ולא בניין (בעיקר עצים ועמודים)</td><td>{{CW3}}</td></tr></table>
+{{IMG:arch/arch_probs.png|הפלט על חיתוך val שהרשת לא ראתה באימון (128×128 מ'). משמאל לימין: התווית מה-ALS, ארבע מפות ההסתברות, ואי-ודאות (אנטרופיה מנורמלת). אי-הוודאות מרוכזת בקצוות ובמחלקה "נמוך".}}
+
+<h2 id="s7">7. טבלת שכבות מלאה (אריח הסקה של 1024×1024)</h2>
+<table><tr><th>מודול</th><th>מה עושה</th><th>קלט C×H×W</th><th>פלט C×H×W</th><th>מ'/תא</th><th>פרמטרים</th><th>%</th><th>GMAC</th></tr>{{ROWS}}
+<tr><th colspan=5>סה"כ</th><th>{{P_TOTAL_FULL}}</th><th>100%</th><th>{{GMAC1024}}</th></tr></table>
+{{IMG:arch/arch_layers.png|איפה יושבים המשקלים ואיפה החישוב. 82% מהפרמטרים ב-layer3 וב-layer4, שעובדים על גריד קטן. החישוב (MAC) מפוזר יותר: השכבות הרדודות זולות בפרמטרים, אבל רצות על הרבה פיקסלים.}}
+<p><b>קנה מידה:</b></p>
+<ul>
+<li>אריח של 512² (גודל האימון) עולה {{GMAC512}} GMAC, ואריח של 1024² עולה {{GMAC1024}} GMAC. כצפוי, פי 4.</li>
+<li>על CPU עם 8 threads ב-fp32, אריח 512² לוקח {{T512}} ש' ואריח 1024² לוקח {{T1024}} ש'.</li>
+<li>ב-GPU, AMP bf16, האימון כולו (20,000 חיתוכים, forward ו-backward) לקח 318 ש'.</li>
+</ul>
+
+<h2 id="s8">8. שדה ראייה (receptive field): כמה הקשר כל פיקסל רואה</h2>
+<p>שדה הראייה של תא בפלט הוא האזור בקלט שיכול להשפיע עליו. יש שני מושגים:</p>
+<ul>
+<li><b>תיאורטי:</b> מחושב מהגיאומטריה של הקונבולוציות, בנוסחה <span class="ltr">rf += (k−1)·jump</span>.</li>
+<li><b>אפקטיבי:</b> נמדד בפועל על המודל המאומן, לפי הגרדיאנט של תא מרכזי ביחס לכל פיקסל קלט. מדווחים צלע של ריבוע שמכיל 50% ו-90% מסך ההשפעה.</li>
+</ul>
+<table style="width:85%;margin:auto"><tr><th>נקודה</th><th>תיאורטי</th><th>50% מההשפעה</th><th>90% מההשפעה</th></tr>{{RFROWS}}</table>
+{{IMG:arch/arch_rf.png|מפת ההשפעה (log של |gradient|) של <b>תא אחד</b> על הקלט, בחלון של 225 מ'. ה-encoder "רואה" יותר ויותר רחוק. בפלט ההשפעה שוב מתרכזת: 90% בתוך כ-34 מ', כי ה-skip connections נותנים משקל גבוה לפיקסלים הקרובים.}}
+<p><b>למה זה חשוב:</b></p>
+<ul>
+<li>כדי להבחין בין גג שטוח אפור לבין חניון, צריך הקשר של עשרות מטרים: צל, צורה, ושכנים.</li>
+<li>במצגת, בשקף "אימון 5" (‏tr_context), ראינו שבחלון של 32 מ' הרשת מפספסת בית, ובחלון של 64 מ' ומעלה היא מוצאת אותו.</li>
+<li>לכן ההסקה רצה על אריחים גדולים של 256 מ' עם חפיפה, ולא על חלונות קטנים.</li>
+</ul>
+
+<h2 id="s9">9. מסע של תמונה אחת דרך הרשת</h2>
+<p>האיור מציג חיתוך val של 128 מ', שכונת מגורים שהרשת לא ראתה באימון. לכל שלב מוצגים 3 הרכיבים הראשיים (PCA) של כל ערוצי המאפיינים, כצבעי RGB. צבע דומה פירושו "הרשת חושבת שזה דומה".</p>
+{{IMG:arch/arch_acts.png|<b>e1</b> (1 מ'): מרקמים וקצוות, והגגות מופיעים כפסים. <b>e2</b>: בתים כבלוקים, שבילים. <b>e3–e4</b>: ייצוג גס שמבדיל בין "אזור בתים" ל"אזור עצים". <b>d3→d0</b>: ה-decoder מחזיר חדות בהדרגה, ובתים (סגול/אדום) נפרדים מעצים (ירוק) ומקרקע (צהוב/ורוד). מימין למטה: ההחלטה הסופית.}}
+{{IMG:deck/tr_features.png|השוואה מהמצגת: הערוץ שהכי מתואם עם "בניין" בכל עומק. בשורה העליונה רק encoder של ImageNet, ובתחתונה אחרי האימון שלנו. בעומק 3 המתאם עולה מ-0.54 ל-0.72, ופלט "לפני" אחיד לגמרי.}}
+
+<h2 id="s10">10. האימון: תוויות, loss, אופטימיזציה</h2>
+<h3>10.1 מאיפה התוויות</h3>
+<ul>
+<li>ענן ה-ALS של מפות ה-<b>train</b> וה-<b>val</b> הוטל על גריד של 0.5 מ' ביחס לאורתו (<code>tools/build_als_labels.py</code>).</li>
+<li>לכל תא חושבו: גובה מרבי, וגובה קרקע מינימלי מנקודות LAS class 2. מהם נבנה DTM, החורים בו מולאו בשכן הקרוב, והוחלק ב-σ=1 תא. גובה מעל הקרקע מחושב כ-<span class="ltr">nDSM = zmax − DTM</span>.</li>
+<li>הסיווג לתוויות הוא לפי הטבלה ב-§6.</li>
+<li>האימון השתמש <b>רק בתאים של train</b>. val שימש לדיווח בלבד, ונתוני test לא נקראו בכלל.</li>
+</ul>
+{{IMG:deck/tr_labels.png|מהמצגת: איך תווית נבנית מה-ALS.}}
+<h3>10.2 בחירת דגימות ואוגמנטציה</h3>
+<ul>
+<li>מרכזי חיתוכים נדגמים מתאי train עם תווית, בדילול פי 8 בכל ציר. לכל מרכז מוסיפים הזזה אקראית של ±64 פיקסלים, כלומר ±16 מ'. החיתוך הוא 512×512 פיקסלים של 0.25 מ'.</li>
+<li>אוגמנטציה:
+<ul>
+<li>סיבוב אקראי בכפולות של 90°. למבט מלמעלה אין "למעלה".</li>
+<li>שיקוף אופקי בהסתברות 0.5.</li>
+<li>שינוי בהירות: <span class="ltr">x·U(0.8, 1.2) + U(−20, 20)</span>.</li>
+</ul></li>
+<li>אין אוגמנטציה של קנה מידה ואין אוגמנטציה צבעונית לכל ערוץ. זו אחת הסיבות לרגישות לתחום אחר, כמו מינכן (§13).</li>
+</ul>
+{{IMG:deck/tr_batch.png|מהמצגת: batch אמיתי של 8 חיתוכים אחרי אוגמנטציה, עם התוויות שלהם.}}
+<h3>10.3 פונקציית ה-loss</h3>
+<p>הרשת מוציאה logits ב-0.25 מ', אבל התוויות הן ב-0.5 מ'. לכן קודם ממצעים כל 2×2 logits (<span class="ltr">avg_pool2d(·, 2)</span>), ורק אחר כך מחשבים cross-entropy משוקלל:</p>
+<div class="eq">ℒ = − Σ<sub>i: y<sub>i</sub>≠255</sub> w<sub>y<sub>i</sub></sub> · log softmax(z̄<sub>i</sub>)<sub>y<sub>i</sub></sub> / Σ<sub>i</sub> w<sub>y<sub>i</sub></sub></div>
+<ul>
+<li><b>תאים ללא תווית</b> (255: בלי ALS, או מחוץ ל-train) לא נכנסים ל-loss בכלל (<code>ignore_index=255</code>). לכן הרשת יכולה לראות הקשר מאזור בלי תוויות, אבל נענשת רק על תאים מתויגים.</li>
+<li><b>משקלי מחלקות</b> הם <span class="ltr">w_k ∝ 1/√freq_k</span>, מנורמלים לממוצע 1. יוצא {{CW0}} / {{CW1}} / {{CW2}} / {{CW3}}. המחלקה "נמוך" נדירה (3.5% מ-train) ולכן מקבלת משקל כמעט פי 4 מקרקע. השורש מרכך את התיקון כדי לא להציף false positives.</li>
+<li>מכאן נובע שהרשת <b>מפוקחת רק ברזולוציה של 0.5 מ'</b>. הפרטים העדינים יותר בפלט של 0.25 מ' נלמדים רק בעקיפין.</li>
+</ul>
+<h3>10.4 אופטימיזציה</h3>
+<table style="width:85%;margin:auto">
+<tr><td>Optimizer</td><td>AdamW, ‏lr בסיס 3e-4, ‏weight decay 1e-4</td></tr>
+<tr><td>Schedule</td><td>OneCycle: עלייה ל-6e-4 ב-10% הראשונים (250 צעדים), ואז ירידה קוסינוסית לכמעט 0</td></tr>
+<tr><td>צעדים × batch</td><td>2,500 × 8 = 20,000 חיתוכים (≈ 330 קמ"ר של פיקסלים "נראים", עם חזרות רבות על 0.39 קמ"ר)</td></tr>
+<tr><td>דיוק חישובי</td><td>autocast bf16 על GPU, עם channels_last. ‏GradScaler נוצר בקוד אבל לא בשימוש בפועל, כי ב-bf16 הוא לא נדרש</td></tr>
+<tr><td>BatchNorm</td><td>מצב train עם batch של 8, ואז מצב eval עם הסטטיסטיקות הרצות</td></tr>
+<tr><td>Seed</td><td><span class="ltr">torch.manual_seed(0)</span>, <span class="ltr">numpy default_rng(0)</span></td></tr>
+<tr><td>זמן</td><td>318 ש' על GPU אחד</td></tr></table>
+{{IMG:deck/tr_eval.png|מהמצגת: הערכה על train ועל val (IoU ו-confusion).}}
+
+<h2 id="s11">11. הסקה על כל המפה (אופליין)</h2>
+<ul>
+<li>המפה נחתכת לאריחים של <b>1024×1024</b> בצעד של <b>768</b>, כלומר חפיפה של 256 פיקסלים (64 מ'). האריח האחרון בכל שורה ועמודה מוצמד לקצה. באזור ה-train/val יש {{NTILES}} אריחים.</li>
+<li>לכל אריח מחשבים softmax. התוצאה מוכפלת ב<b>חלון Hann דו-ממדי</b> (גבוה במרכז ונמוך בקצוות) ומצטברת. בסוף מחלקים בסכום המשקלים. הסיבה: ליד קצה האריח לרשת חסר הקשר בצד אחד, ולכן הניבוי שם חלש. החלון נותן עדיפות לאריח שבו הפיקסל קרוב למרכז, ומבטל "תפרים".</li>
+<li>אריחים ריקים (מחוץ לכיסוי או אזור test מוסתר) מדולגים, והפיקסלים שלהם מאופסים.</li>
+<li>הפלט הוא <code>seg_probs_0p25.npy</code>: מערך <span class="ltr">(4, H, W)</span> ב-float16.</li>
+<li>לאזור אחר (<code>toronto_full</code>, מינכן) משתמשים ב-<code>tools/infer_seg.py</code> עם <b>אותו מודל</b>, בלי אימון נוסף.</li>
+<li>זמן מוערך על CPU: {{NTILES}} אריחים × {{T1024}} ש' ≈ {{TCPU_AREA}} ש'. זה חד-פעמי לאזור.</li>
+</ul>
+
+<h2 id="s12">12. מהסתברויות לשכבות התאמה (<code>tools/build_map_layers.py</code>)</h2>
+<p>ה-matcher לא משתמש בהסתברויות ישירות, אלא ב-log-likelihood. ההיגיון: נקודת סריקה ש"נוחתת" על תא מוסיפה לציון את ה-log של ההסתברות שהתא מתאים לסוג הנקודה. סכום של log-ים הוא log של מכפלת הסבירויות. לכן ה-FFT correlation מחשב בפועל likelihood של המיקום.</p>
+<div class="eq">L_free = log(ε + clip(1 − p<sub>bld</sub> − p<sub>tall</sub>))  ·  L_high = log(ε + clip(maxfilter<sub>7px</sub>(p<sub>bld</sub>) + p<sub>tall</sub>))  ·  ε = 0.05</div>
+<ul>
+<li><b>L_free</b> מקבל ציון מנקודות קרקע בסריקה שאין מעליהן כלום. בפועל זה <span class="ltr">p_ground + p_low</span>, כי עצם נמוך לא חוסם את מבט ה-LiDAR כמו קיר.</li>
+<li><b>L_high</b> מקבל ציון מנקודות שגובהן מעל 2 מ': קירות, עצים, עמודים. על הבניין מופעל max-filter של 7 פיקסלים (≈1.75 מ', כלומר הרחבה של ±0.75 מ'). הסיבה היא שה-LiDAR פוגע ב<b>קיר</b>, שנמצא בשולי טביעת הגג בתצלום. גם הטיית הצילום (relief displacement) מזיזה את הגג ביחס לקיר.</li>
+<li><b>L_mark</b> לא תלוי ברשת. זה white top-hat על תמונת האפור של ה-8 ס"מ, שמבליט סימוני כביש בהירים, ומוכפל ב"קרקעיות" שמגיעה מהרשת.</li>
+<li><b>ε=0.05</b> מגביל את העונש: גם תא "בלתי אפשרי" נותן לכל היותר log(0.05) ≈ −3. כך הרשת לא יכולה לפסול מיקום בגלל טעות מקומית אחת.</li>
+<li>מכל שכבה נבנים 3 פירמידות, ב-0.25, ב-0.5 וב-1.0 מ' (ממוצע בלוקים), עבור ה-coarse→fine. תאים לא תקפים מקבלים את החציון, כלומר ערך ניטרלי.</li>
+</ul>
+<div class="grid">{{IMG:deck/ex_rgb.jpg|אורתו}}{{IMG:deck/ex_seg.jpg|סגמנטציה}}{{IMG:deck/ex_free.jpg|L_free}}{{IMG:deck/ex_high.jpg|L_high}}</div>
+
+<h2 id="s13">13. איכות, חולשות וגבולות</h2>
+<table style="width:85%;margin:auto"><tr><th>מחלקה</th><th>שכיחות train</th><th>IoU train</th><th>שכיחות val</th><th>IoU val</th></tr>{{IOU}}
+<tr><th>pixel acc</th><td></td><td>{{ACC_TR}}</td><td></td><td>{{ACC_VA}}</td></tr></table>
+<p>מטריצת בלבול על val. כל שורה מראה את המחלקה האמיתית ולאן היא סווגה:</p>
+<table style="width:70%;margin:auto"><tr><th>אמת \ ניבוי</th><th>קרקע</th><th>נמוך</th><th>בניין</th><th>גבוה</th></tr>{{CONF}}</table>
+<div class="card warn"><b>חולשות ידועות:</b>
+<ol>
+<li><b>פער train↔val:</b> IoU של בניין יורד מ-0.96 ל-0.55. אזור ה-train תעשייתי, עם גגות שטוחים וגדולים, ואזור ה-val הוא מגורים עם גגות משופעים. 25% מהבניינים ב-val מסווגים כקרקע.</li>
+<li><b>המחלקה "נמוך"</b> כמעט לא נלמדת: IoU של 0.11 ב-val. מכונית, שיח וגדר נראים מלמעלה כמו קרקע או עץ. ההשפעה על המיקום קטנה, כי "נמוך" מתמזג ממילא לתוך <code>L_free</code>.</li>
+<li><b>אין גובה בקלט:</b> גג שטוח אפור וחניון אפור נבדלים רק בצל ובהקשר.</li>
+<li><b>מעבר לתחום אחר:</b> במינכן (DOP20), בלי אימון מחדש, רק 3% מגיעים לפחות ממטר. גם עם השערה מדויקת זה לא משתפר, כלומר הבעיה היא במפה ולא בחיפוש. אוגמנטציה צבעונית ואימון על אזורים מגוונים הם הצעד המתבקש.</li>
+<li><b>הטיית הצילום:</b> האורתו אינו true-ortho. גגות גבוהים מוזזים מהקירות לפי הזווית, ראו "bias study" במצגת. הרשת לומדת את הגג <i>כפי שהוא בתמונה</i>, וה-max-filter ב-L_high מפצה חלקית.</li>
+</ol></div>
+<div class="card ok"><b>ובכל זאת זה מספיק למיקום:</b> המטרה היא לא IoU אלא שכבות שמבדילות בין מיקומים. ב-val ‏(1,779 פריימים), השכבות מהרשת מביאות 44.5% מהפריימים (792) לשגיאה של פחות ממטר ופחות מ-5°, ו-75% (1,326) לפחות מ-2 מ'. זה זהה כמעט לגמרי לשכבות מקווי המתאר הרשמיים של העיר (44.6%). כשמחליפים את הרשת ב-encoder של ImageNet בלבד, או מוותרים על ML, מקבלים 0%. כלומר האימון הוא שעושה את כל ההבדל.</div>
+
+<h2 id="s14">14. החלטות תכנון וחלופות</h2>
+<table><tr><th>החלטה</th><th>למה</th><th>חלופה שלא נוסתה (עדיין)</th></tr>
+<tr><td>U-Net עם ResNet34</td><td>סטנדרטי, יציב, מהיר, ועובד עם מעט נתונים</td><td>SegFormer / ConvNeXt-UNet, ‏encoder שאומן מראש על צילומי לוויין (SatMAE, ‏DINOv2)</td></tr>
+<tr><td>25 ס"מ במקום 8 ס"מ</td><td>פי 4 פחות חישוב, וקצוות עדיין חדים</td><td>אימון ב-8 ס"מ על אזורים קטנים</td></tr>
+<tr><td>bilinear ולא transposed conv</td><td>אין ארטיפקטים ואין פרמטרים</td><td>PixelShuffle</td></tr>
+<tr><td>RGB חוזר ל-head</td><td>גבולות חדים ב-0.25 מ'</td><td>CRF / guided filter</td></tr>
+<tr><td>4 מחלקות לפי גובה</td><td>מתאימות ישירות למה שה-LiDAR רואה (קרקע פנויה מול מכשול גבוה)</td><td>רגרסיה ישירה של nDSM, שנותנת גובה רציף לשכבת התאמה תלת-ממדית</td></tr>
+<tr><td>loss ב-0.5 מ'</td><td>זו רזולוציית התוויות</td><td>תוויות ב-0.25 מ' מ-ALS צפוף יותר</td></tr>
+<tr><td>2,500 צעדים בלבד</td><td>מספיק להתכנסות על 0.39 קמ"ר</td><td>יותר נתונים מגוונים, ולא יותר צעדים</td></tr></table>
+
+<h2 id="s15">15. קבצים ושחזור</h2>
+<table><tr><th>קובץ</th><th>תפקיד</th></tr>
+<tr><td><code>tools/train_seg.py</code></td><td>הגדרת הרשת, אימון, הסקה על אזור Toronto ודו"ח IoU</td></tr>
+<tr><td><code>tools/build_als_labels.py</code></td><td>תוויות ALS ב-0.5 מ' (train/val בלבד)</td></tr>
+<tr><td><code>tools/infer_seg.py</code></td><td>הסקה על אזור אחר עם אותו מודל</td></tr>
+<tr><td><code>tools/build_map_layers.py</code></td><td>הסתברויות ← L_free / L_high / L_mark בשלוש רזולוציות</td></tr>
+<tr><td><code>tools/verify_models.py</code></td><td>אימות hash ומקור המשקלים → <code>results/model_provenance.json</code></td></tr>
+<tr><td><code>tools/make_arch_figs.py</code></td><td>המספרים והאיורים של המסמך הזה → <code>results/arch/</code></td></tr>
+<tr><td><code>tools/build_arch_doc.py</code></td><td>בונה את המסמך הזה</td></tr>
+<tr><td><code>data/toronto/seg_model.pt</code></td><td>המשקלים: 97.9 MB, sha256 <code>045d5c81a004a3f9…cab6ca</code></td></tr></table>
+<pre>cd experiments/ortho_loc
+.venv/bin/python tools/build_als_labels.py
+.venv/bin/python tools/train_seg.py 2500          # GPU, ~5 min
+.venv/bin/python tools/build_map_layers.py toronto
+.venv/bin/python tools/make_arch_figs.py           # CPU, inference only
+.venv/bin/python tools/build_arch_doc.py</pre>
+
+<h2 id="s16">16. מילון מונחים</h2>
+<table><tr><th>מונח</th><th>הסבר</th></tr>
+<tr><td>קונבולוציה k×k</td><td>מסנן נלמד שמחליק על התמונה. בכל מיקום הוא מחשב סכום משוקלל של שכונה k×k בכל ערוצי הקלט. "/2" פירושו צעד 2, כלומר הפלט בחצי רזולוציה.</td></tr>
+<tr><td>ערוץ (channel)</td><td>"מאפיין" אחד שהרשת מחשבת לכל מיקום, למשל "יש פה קצה אלכסוני" או "מרקם רעפים".</td></tr>
+<tr><td>BatchNorm</td><td>נרמול כל ערוץ לממוצע 0 ושונות 1 על פני ה-batch, ואז קנה מידה והזזה נלמדים. מייצב את האימון.</td></tr>
+<tr><td>ReLU</td><td>max(0, x), אי-הליניאריות שמאפשרת לרשת ללמוד פונקציות מורכבות.</td></tr>
+<tr><td>Residual / skip</td><td>חיבור שמעביר מידע "מעל" שכבות. ב-ResNet זה חיבור בתוך הבלוק (+x), וב-U-Net זה שרשור מה-encoder ל-decoder.</td></tr>
+<tr><td>logit / softmax</td><td>ציון גולמי לכל מחלקה, ופונקציה שהופכת ציונים להסתברויות.</td></tr>
+<tr><td>Cross-entropy</td><td>‎−log של ההסתברות שהרשת נתנה למחלקה הנכונה. 0 אם היא בטוחה וצודקת, וגדול אם היא בטוחה וטועה.</td></tr>
+<tr><td>IoU</td><td>שטח החיתוך חלקי שטח האיחוד בין הניבוי לאמת, לכל מחלקה.</td></tr>
+<tr><td>MAC</td><td>Multiply-Accumulate, פעולת כפל-וחיבור אחת. מדד לכמות החישוב.</td></tr>
+<tr><td>Receptive field</td><td>אזור הקלט שמשפיע על תא אחד בפלט.</td></tr>
+<tr><td>Fine-tune</td><td>המשך אימון של משקלים שאומנו מראש על משימה אחרת, במקום להתחיל מאפס.</td></tr></table>
+<p><small class="src">מקורות המספרים: <code>results/arch/arch_stats.json</code>, <code>results/deck/tr_stats.json</code>, <code>results/model_provenance.json</code>, <code>data/toronto/seg_report.json</code>, ‏<code>results/variants_val_allframes_p20r30_seed0.json</code>.</small></p>
+</body></html>

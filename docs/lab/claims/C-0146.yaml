@@ -1,0 +1,40 @@
+id: C-0146
+text: 'Ortho-only localization (UNet-ResNet34 seg of the 2020 Toronto ortho -> free/high log-likelihood
+  layers, BEV FFT correlation over yaw, coarse 0.5m->fine 0.25m, rank=coarse+fine): train 226/256 and
+  val 9/24 at <1m/5deg, val 21/24 at <2m/5deg, 2-3 gross; median 0.105 s GPU, 0.41 s single-thread CPU
+  (50 m prior); full-yaw search gives the same val result. Below fastR-on-ALS at <1m (val 22/24); H-0017
+  criterion (>=70% of fastR at <1m) not met on val.'
+type: preliminary
+scope: ''
+algorithms:
+- ortho-fft
+evidence:
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/runs_local/final_val_p20r30.json
+  sha256: 44469595368793bfbdfa10fc6218c4c0c1de8f78500ba74771192f3dec484af4
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/runs_local/final_train_p20r30.json
+  sha256: a2d650cbf6dcc0a1f92c8d40e267e80268b62e29b9a11b762e2c273069e612e1
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/runs_local/final_val_p40r50_cpu1.json
+  sha256: 3fd36a219e270834bacbed4166813536fd18a563ccd97afdbedd3176051d7259
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/runs_local/final_val_p40r50_fullyaw.json
+  sha256: 7b7eb18379c0751b13a78261c98b73b6fbf6c49175fcdbe316d1d05847752b7c
+n_independent: null
+confidence: medium
+split_exposure: val
+supersedes: null
+created_by: copilot-1558718f
+created: '2026-12-16T08:33:09Z'
+reviewed_by: null
+history: []
+domains:
+- localization
+studies:
+- R3
+outcome: mixed
+conditions: Toronto Boreas, 2020 CoT ortho 12.5cm, UNet seg trained on ALS labels (train region), prior
+  20m/30m-window ±20°, 3DoF; H-0017
+refs:
+  results:
+  - experiments/ortho_loc/runs_local
+summary_he: 'לוקליזציה מול תצלום אווירי בלבד (סגמנטציה+FFT): train 226/256 ב-<1m/5°, val רק 9/24 ב-<1m
+  אבל 21/24 ב-<2m; 0.1-0.13 s GPU, 0.41 s CPU חוט יחיד; גם בלי prior זווית (360°) אותה תוצאה. fastR מול
+  ALS: val 22/24.'

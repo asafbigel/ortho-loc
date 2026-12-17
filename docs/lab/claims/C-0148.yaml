@@ -1,0 +1,33 @@
+id: C-0148
+text: 'Train sweeps (n=64): a road-marking channel (ortho top-hat vs high-intensity ground returns) degrades
+  precision at weight 3-10 (grass is also high-intensity); City of Toronto vector layers (buildings/edge-of-road)
+  have coverage gaps and give no gain over learned segmentation (val 8/24 vs 8/24 at <1m).'
+type: preliminary
+scope: ''
+algorithms:
+- ortho-fft
+evidence:
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/runs_local/val_vec_p20r30.json
+  sha256: 8a0ec068d2db4e1549130cf789176ae6a6097f0643aadca22317678e32647f81
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/runs_local/val_seg_p20r30.json
+  sha256: 114b2d4495a1f1d9f5d458072ea90ecfda3fc0fd05abc789d336b7e8ff326290
+n_independent: null
+confidence: medium
+split_exposure: val
+supersedes: null
+created_by: copilot-1558718f
+created: '2026-12-16T08:33:09Z'
+reviewed_by: null
+history: []
+domains:
+- localization
+studies:
+- R3
+outcome: negative
+conditions: H-0017
+refs:
+  code:
+  - experiments/ortho_loc/tools/build_map_layers.py
+summary_he: 'ערוץ סימוני כביש (top-hat על התצלום מול עוצמת LiDAR) מזיק בדיוק במשקל 3-10 ועדיף לכבות אותו:
+  דשא בהיר בעוצמה ורעש בתצלום. גם שכבות וקטוריות של העירייה (בניינים/שוליים) חסרות כיסוי ולא עדיפות על
+  סגמנטציה נלמדת.'

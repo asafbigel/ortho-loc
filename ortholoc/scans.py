@@ -23,9 +23,12 @@ CACHE = Path(__file__).resolve().parents[1] / "data" / "toronto" / "scans"
 
 @lru_cache(maxsize=1)
 def trajectory():
-    if str(G2A_SRC) not in sys.path:
+    if G2A_SRC.is_dir() and str(G2A_SRC) not in sys.path:
         sys.path.insert(0, str(G2A_SRC))
-    from lidar_study.boreas_prepare import Trajectory
+    try:
+        from lidar_study.boreas_prepare import Trajectory
+    except ImportError:
+        from .boreas_traj import Trajectory
     return Trajectory.read(BOREAS / "metadata/lidar_poses_original.csv")
 
 

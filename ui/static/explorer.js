@@ -5,8 +5,8 @@ const $=id=>document.getElementById(id);
 const S=8; // metres per CRS unit (z0 = 8 m/px at 256 tiles, native z6 = 0.125 m)
 let VAR=null,batchRun=null,META,FR,X0,Y1,map,scanPts=null,pose=null,gt=null,lastTs=null,list=[],cur=0,clickMode=null;
 let heat=null,mapWin=null,layersOn={},last=null,stale=false,runSeq=0,loadSeq=0,priorRect=null,priorHandle=null,autoT=0,batchData=null;
-const G={marks:L.layerGroup(),cand:L.layerGroup(),fine:L.layerGroup(),gtline:L.layerGroup(),q:L.layerGroup(),traj:L.layerGroup(),batch:L.layerGroup()};
-const vis={scan:true,mapwin:false,heat:true,cand:true,fine:true,gtline:true};
+const G={marks:L.layerGroup(),cand:L.layerGroup(),fine:L.layerGroup(),gtline:L.layerGroup(),ndt:L.layerGroup(),q:L.layerGroup(),traj:L.layerGroup(),batch:L.layerGroup()};
+const vis={scan:true,mapwin:false,heat:true,cand:true,fine:true,gtline:true,ndt:true};
 const ll=(x,y)=>L.latLng(-(Y1-y)/S,(x-X0)/S), xy=p=>[p.lng*S+X0, Y1+p.lat*S];
 const deg=r=>r*180/Math.PI, rad=d=>d*Math.PI/180, wrap=d=>((d+180)%360+360)%360-180;
 const bnds=b=>L.latLngBounds(ll(b[0],b[1]),ll(b[2],b[3]));
@@ -14,8 +14,10 @@ const bnds=b=>L.latLngBounds(ll(b[0],b[1]),ll(b[2],b[3]));
 const TH=Object.assign({m:1,deg:5,gross:5},JSON.parse(localStorage.getItem('ol_th')||'{}'));
 const isOk=(m,d)=>m<TH.m&&d<TH.deg;
 const thTxt=()=>`<${TH.m} m${TH.deg<180?'/'+TH.deg+'°':''}`;
-function batchStats(run){const rows=run.rows,n=rows.length,E=rows.map(r=>r.err_m).sort((a,b)=>a-b);
- return {ok_th:rows.filter(r=>isOk(r.err_m,r.err_deg)).length,ok_loose:rows.filter(r=>r.err_m<2*TH.m&&r.err_deg<TH.deg).length,gross_th:rows.filter(r=>r.err_m>TH.gross).length,median_m:E.length?E[Math.floor((n-1)/2)]:0}}
+// fft=true: statistics of the FFT-only result of a batch that ran with NDT (rows keep fft_err_m / fft_err_deg)
+function batchStats(run,fft){const em=r=>fft?r.fft_err_m:r.err_m,ed=r=>fft?r.fft_err_deg:r.err_deg,rows=run.rows,n=rows.length,E=rows.map(em).sort((a,b)=>a-b);
+ return {ok_th:rows.filter(r=>isOk(em(r),ed(r))).length,ok_loose:rows.filter(r=>em(r)<2*TH.m&&ed(r)<TH.deg).length,gross_th:rows.filter(r=>em(r)>TH.gross).length,median_m:E.length?E[Math.floor((n-1)/2)]:0}}
+const hasNdt=run=>run.rows.length&&run.rows[0].fft_err_m!=null;
 const f=(v,n=2)=>v==null||!isFinite(v)?'–':(+v).toFixed(n);
 const SPN=['train','val'], SPC=['#3b82f6','#f59e0b'];
 const unb64=(s,T)=>{const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return new T(u.buffer)};
@@ -41,7 +43,7 @@ async function J(u,b){if(STATIC)return SJ(u,b);if(b&&AREA&&b.area===undefined)b=
   throw new Error(`${r.status}${r.status===403?' (חסום לפי הפרוטוקול)':''}: ${t}`)}return r.json()}
 function setStage(id,state,body,meta){const e=$('st-'+id);if(!e)return;e.dataset.state=state;if(body!==undefined)e.querySelector('.sb').innerHTML=body;if(meta!==undefined)e.querySelector('em').textContent=meta;
  const p=document.querySelector(`.pill[data-st=${id}]`);if(p)p.dataset.state=state}
-const RES_ST=['map','coarse','cand','fine','score','gt'];
+const RES_ST=['map','coarse','cand','fine','score','ndt','gt'];
 
 // ---------- init ----------
 const LEARN_HE={'fine-tuned':'אומן (fine-tuned)','partial':'למידה חלקית','pretrained-frozen':'מקורי, קפוא','none':'בלי למידה'};
@@ -52,7 +54,7 @@ const VDESC={seg:'UNet (ResNet34) שעבר fine-tuning על תוויות ALS ש�
 function dev(){return $('rdev').value||META.resources?.default_device||'cuda'}
 function thr(){const n=+$('thr').value;return n>0?Math.round(n):null}
 function devlabel(d){return d==='cuda'?'GPU':'CPU'}
-function rlabel(r){return `${r.variant} · ${devlabel(r.device||META.resources?.default_device)}${(r.device==='cpu')?` ×${r.threads}`:''}`}
+function rlabel(r){return `${r.variant} · ${devlabel(r.device||META.resources?.default_device)}${(r.device==='cpu')?` ×${r.threads}`:''}${hasNdt(r)?' + NDT':''}`}
 function showRinfo(){const R=META.resources;if(!R){$('rinfo').textContent='';return}
  $('rinfo').innerHTML=`GPU: <b>${R.gpu?R.gpu.name+' ('+R.gpu.mem_gb+' GB)':'אין'}</b> · CPU: <b>${R.cpu_count}</b> ליבות לוגיות · ברירת מחדל ${R.default_threads} threads · torch ${R.torch}. threads משפיע בעיקר על CPU; ב-GPU רוב החישוב על הכרטיס.`}
 // ---------- Street View (Google) ----------
@@ -138,6 +140,59 @@ function setupTH(){const P={'1 m / 5°':[1,5,5],'2 m / 5°':[2,5,10],'0.5 m / 2�
  const apply=()=>{localStorage.setItem('ol_th',JSON.stringify(TH));sync();if(last)show(last,false);if(batchData){const R=batchData.runs||[null];showCmp(batchData);showRun(Math.max(0,R.indexOf(batchRun)))}};
  $('thp').onchange=()=>{const p=P[$('thp').value];if(p){[TH.m,TH.deg,TH.gross]=p;apply()}};
  ['thm','thd','thg'].forEach(id=>$(id).onchange=()=>{const v=+$(id).value;if(!(v>0))return sync();TH[{thm:'m',thd:'deg',thg:'gross'}[id]]=v;apply()});sync()}
+// ---------- NDT (3D refinement against the ALS map; Toronto only) ----------
+const NDTP={fast:'5 it · 1500 נק\'',default:'15 it · 4000 נק\''};
+function ndtOn(){return !$('ndt').disabled&&$('ndt').value!=='off'}
+function setupNdt(){const N=META.ndt,ok=!!N?.available,sv=JSON.parse(localStorage.getItem('ol_ndt')||'{}');
+ $('ndtbox').classList.toggle('dis',!ok);['ndt','ndtp','ndtpose','bndt'].forEach(i=>$(i).disabled=!ok);
+ if(sv.mode&&ok)$('ndt').value=sv.mode;if(sv.preset)$('ndtp').value=sv.preset;$('bndt').value=ok?$('ndt').value:'off';
+ const info=()=>{$('ndtinfo').innerHTML=!ok?`<span class="note">לא זמין: ${STATIC?'בדמו הסטטי (דורש מפת ALS בשרת)':(N?.reason||'—')}</span>`:
+  `מפה: ${N.map||'ALS'} · תאים ${(N.sizes||[3,1.5]).join(' → ')} m${N.state&&N.state!=='ready'?` · <b>${N.state==='building'?'בונה מפה…':N.state}</b>`:''}<br>זמן טיפוסי (CPU): ndt1 ≈ ${$('ndtp').value==='fast'?'15–40':'60–220'} ms · ndt5 ≈ פי 5. val (n=1779, 1 m/5°): FFT 44.5% → ndt1 73.5% → ndt5 76.5%.`;$('bndtp').textContent=ok?`הגדרה: ${NDTP[$('ndtp').value]} (משלב 3)`:'(לא זמין באזור הזה)'};
+ info();const save=()=>localStorage.setItem('ol_ndt',JSON.stringify({mode:$('ndt').value,preset:$('ndtp').value}));
+ $('ndt').onchange=()=>{save();$('bndt').value=$('ndt').value;info();if(last){setStale(true);if($('auto').checked)runLoc()}};
+ $('ndtp').onchange=()=>{save();info();if(last&&ndtOn()){setStale(true);if($('auto').checked)runLoc()}};
+ $('ndtpose').onclick=ndtPose}
+async function ndtPose(){if(!lastTs)return;const [x,y]=xy(pose.getLatLng()),ts=lastTs,seq=++runSeq;setStage('ndt','run');busy('ndt','NDT מהמיקום הנוכחי…');const t0=performance.now();
+ try{const n=await J('/api/ndt',{ts,x,y,yaw_deg:pose.yaw,ndt_preset:$('ndtp').value});if(seq!==runSeq||ts!==lastTs)return;n.rtt=performance.now()-t0;
+  if(last&&last.ts===ts){last.ndt=n;show(last,true)}else{showNdt(n);finalView({ndt:n,pose:n.tracks[0].init,err_m:n.tracks[0].init_err_m,err_deg:n.tracks[0].init_err_deg,noFFT:true},true)}}
+ catch(e){if(seq===runSeq){setStage('ndt','err',`<span class="bad">${e.message}</span>`);toast(e.message)}}finally{busy('ndt')}}
+function showNdt(n){G.ndt.clearLayers();
+ if(!n){setStage('ndt','idle',`<span class="muted">${META.ndt?.available?'כבוי — בחרו "עידון NDT" בשלב 3 כדי להריץ גם עידון 3D בסוף.':'לא זמין באזור הזה.'}</span>`,'off');return}
+ n.tracks.forEach(t=>{const b=t.i===n.best,c=b?'#0369a1':'#00b4d8';
+  L.circleMarker(ll(t.init.x,t.init.y),{radius:6,color:c,weight:2,fill:false,dashArray:'2 2',interactive:false}).addTo(G.ndt);
+  L.polyline([ll(t.init.x,t.init.y),ll(t.pose.x,t.pose.y)],{color:c,weight:b?3:2,interactive:false}).addTo(G.ndt);
+  L.marker(ll(t.pose.x,t.pose.y),{icon:L.divIcon({className:'',html:`<div class="ndtn${b?' best':''}"><span>${n.mode==='pose'?'N':t.i+1}</span></div>`}),zIndexOffset:b?850:750}).addTo(G.ndt)
+   .bindTooltip(`NDT ${n.mode==='pose'?'מהמיקום הידני':'ממועמד #'+(t.i+1)}${b?' (נבחר)':''} · ציון ${f(t.score,3)} · err ${f(t.err_m)} m (לפני ${f(t.init_err_m)})`).on('click',e=>{L.DomEvent.stop(e);setPose(t.pose.x,t.pose.y,t.pose.yaw_deg)})});
+ const b=n.tracks[n.best],mv=Math.hypot(b.pose.x-b.init.x,b.pose.y-b.init.y),better=b.err_m<b.init_err_m;
+ setStage('ndt','done',`<div class="kv"><span>מקור</span><span>${n.mode==='pose'?'המיקום הנוכחי של הסמן (בלי FFT)':n.mode==='best'?'המועמד הנבחר של ה-FFT (ndt1)':`כל ${n.tracks.length} המועמדים, נבחר הגבוה בציון NDT (ndt5)`}</span>
+  <span>הגדרה</span><span>${n.iters} איטרציות לרמה · ${n.n_sample} נק' · תאים ${n.sizes.join('→')} m</span>
+  <span>הזזה</span><span>${f(mv)} m · ${f(Math.abs(wrap(b.pose.yaw_deg-b.init.yaw_deg)),2)}°</span>
+  <span>שגיאה</span><span>${f(b.init_err_m)} m → <b class="${isOk(b.err_m,b.err_deg)?'ok':'bad'}">${f(b.err_m)} m</b> · ${f(b.err_deg,2)}° <span class="${better?'ok':'bad'}">${better?'▼ השתפר':'▲ הורע'}</span></span>
+  <span>גובה</span><span>z ${f(b.pose.z,1)} m${n.z_err!=null?` · Δz מול GT ${f(n.z_err,2)} m`:''} · חיישן ${f(n.sensor_h,2)} m מעל הקרקע</span></div>
+  ${n.tracks.length>1?`<table><thead><tr><th>#</th><th>ציון NDT</th><th>לפני m</th><th>אחרי m</th><th>אחרי °</th><th>ms</th></tr></thead><tbody>${n.tracks.map(t=>`<tr data-i="${t.i}" class="${t.i===n.best?'sel':''}"><td>${t.i+1}${t.i===n.best?' ◆':''}</td><td>${f(t.score,3)}</td><td>${f(t.init_err_m)}</td><td class="${isOk(t.err_m,t.err_deg)?'ok':'bad'}">${f(t.err_m)}</td><td>${f(t.err_deg,1)}</td><td>${f(t.t*1000,0)}</td></tr>`).join('')}</tbody></table>`:''}
+  <div class="hint">NDT 3D (Newton, voxel Gaussians) של הסריקה מול ענן ה-ALS של train+val; גובה התחלתי = DTM + גובה החיישן. במפה: עיגול תכלת = נקודת ההתחלה, קו = ההזזה, ◆ = התוצאה הנבחרת. הבחירה בין מועמדים לפי ציון NDT בלבד (בלי GT).</div>`,`${f(n.t*1000,0)} ms`);
+ $('st-ndt').querySelectorAll('tbody tr').forEach(tr=>tr.onclick=()=>{const t=n.tracks[+tr.dataset.i];setPose(t.pose.x,t.pose.y,t.pose.yaw_deg)})}
+function gtDir(fx,fy){const dx=gt[0]-fx,dy=gt[1]-fy,d=Math.hypot(dx,dy),a=Math.atan2(dy,dx)*180/Math.PI;
+ return d<0.005?'בדיוק על ה-GT':`<span class="arrow" style="transform:rotate(${-a}deg)">➜</span> ה-GT נמצא ${f(d)} m מההערכה: ${f(Math.abs(dx))} m ${dx>=0?'מזרחה (+x)':'מערבה (−x)'}, ${f(Math.abs(dy))} m ${dy>=0?'צפונה (+y)':'דרומה (−y)'}`}
+// KPI + GT stage for the final estimate (NDT if it ran, else FFT)
+function finalView(d,movePose){const n=d.ndt,fin=n?{pose:n.pose,err_m:n.err_m,err_deg:n.err_deg}:d,ok=isOk(fin.err_m,fin.err_deg),mid=!ok&&fin.err_m<2*TH.m;
+ G.gtline.clearLayers();L.polyline([ll(fin.pose.x,fin.pose.y),ll(gt[0],gt[1])],{color:'#ff6b6b',weight:2,dashArray:'5 4',interactive:false}).addTo(G.gtline);
+ if(movePose)setPose(fin.pose.x,fin.pose.y,fin.pose.yaw_deg);
+ const tm=(d.t_match??d.t_s??0)*1000,tn=n?n.t*1000:0;
+ $('kpi').className='kpi';$('kpi').innerHTML=`<div class="${ok?'ok':'bad'}"><b>${f(fin.err_m)} m</b><small>שגיאת מיקום${n?' (אחרי NDT)':''}</small></div><div class="${fin.err_deg<TH.deg?'ok':'bad'}"><b>${f(fin.err_deg,1)}°</b><small>שגיאת yaw</small></div>
+  <div title="match = חיפוש+עידון על המכשיר · NDT = עידון 3D על CPU · prep = דיסק+BEV · rtt = כולל רשת ו-heatmap">${d.noFFT?`<b>${f(tn,0)} ms</b><small>NDT בלבד · rtt ${f(n.rtt,0)}</small>`:`<b>${f(tm+tn,0)} ms</b><small>match ${f(tm,0)}${n?` + NDT ${f(tn,0)}`:''} · ${devlabel(d.device)}${d.device==='cpu'?' ×'+d.threads:''} · prep ${f((d.t_prep||0)*1000,0)} · rtt ${f(d.rtt,0)}</small>`}</div>
+  ${n?`<div style="grid-column:1/-1" class="ndtline">${(()=>{const P=n.mode==='pose',e=P?n.tracks[0].init_err_m:d.err_m,g=P?n.tracks[0].init_err_deg:d.err_deg;return `${P?'מהמיקום הידני':'FFT'} <b class="${isOk(e,g)?'ok':'bad'}">${f(e)} m · ${f(g,1)}°</b>`})()} → NDT <b class="${ok?'ok':'bad'}">${f(n.err_m)} m · ${f(n.err_deg,1)}°</b></div>`:''}
+  <div style="grid-column:1/-1" class="muted">GT (המיקום האמיתי): <b class="ltr">${f(gt[0],1)}, ${f(gt[1],1)} · ${f(wrap(deg(gt[2])),1)}°</b> · הערכה: <b class="ltr">${f(fin.pose.x,1)}, ${f(fin.pose.y,1)} · ${f(wrap(fin.pose.yaw_deg),1)}°</b></div>
+  ${d.noFFT?'':`<div style="grid-column:1/-1" class="muted">מודל: <b>${vlabel(d.variant)}</b>${vbadge(d.variant)}${d.margin!=null&&Math.abs(d.margin)<1e-6&&d.candidates.length>1?' <span class="note">· ציון שטוח (כל המועמדים שווים) — המפה ריקה כאן</span>':''}</div>`}`;
+ const near=d.candidates?.length?d.candidates.reduce((a,c,i)=>c.err_m<a[0]?[c.err_m,i]:a,[1e9,0]):null;
+ setStage('gt',ok?'done':'err',`<div><span class="badge ${ok?'ok':mid?'mid':'bad'}">${ok?'✓ הצלחה':mid?'≈ קרוב':'✗ כשל'}</span> ${f(fin.err_m)} m · ${f(fin.err_deg,2)}° <small class="muted">(הצלחה = ${thTxt()})</small></div>
+  <div style="margin:4px 0">${gtDir(fin.pose.x,fin.pose.y)}</div>
+  <div class="kv"><span>GT (המיקום הנכון)</span><span>${f(gt[0])}, ${f(gt[1])} · ${f(wrap(deg(gt[2])),1)}°</span><span>ההערכה הסופית${n?' (NDT)':''}</span><span>${f(fin.pose.x)}, ${f(fin.pose.y)} · ${f(wrap(fin.pose.yaw_deg),1)}°</span>
+  ${n&&n.mode==='pose'?`<span>נקודת ההתחלה (ידנית)</span><span>${f(n.tracks[0].init_err_m)} m · ${f(n.tracks[0].init_err_deg,1)}°</span>`:''}${n&&!d.noFFT&&n.mode!=='pose'?`<span>FFT בלבד</span><span>${f(d.err_m)} m · ${f(d.err_deg,1)}°</span>`:''}${near?`<span>המועמד הקרוב</span><span>#${near[1]+1} · ${f(near[0])} m</span>`:''}</div>
+  <div class="row"><button id="gtzoom">📍 התמקד ב-GT</button><button id="gtput">הנח את הסריקה ב-GT</button></div>`,ok?'✓':'✗');
+ $('gtzoom').onclick=()=>{map.setView(ll(gt[0],gt[1]),Math.max(map.getZoom(),6));const m=L.circleMarker(ll(gt[0],gt[1]),{radius:22,color:'#16c60c',weight:3,fill:false,interactive:false}).addTo(map);setTimeout(()=>m.remove(),1500)};
+ $('gtput').onclick=()=>$('togt').click()}
+
 async function init(){setupTH();
  busy('init','טוען מטא-דאטה…');
  META=await J('/api/meta');FR=META.frames;[X0,,,Y1]=META.bbox;setupArea();
@@ -153,6 +208,7 @@ async function init(){setupTH();
   $('thr').max=R.cpu_count;$('thr').value=R.default_threads;$('thr').title=`1..${R.cpu_count}`;
   $('bdevs').insertAdjacentHTML('beforeend',R.devices.map(d=>`<label class="chk"><input type="checkbox" class="bd" value="${d}"${d===R.default_device?' checked':''}> ${devlabel(d)}</label>`).join(''));
   $('rdev').onchange=$('thr').onchange=()=>{updTag();if(last){setStale(true);if($('auto').checked)runLoc()}};showRinfo();updTag()}
+ setupNdt();
  map=L.map('map',{crs:L.CRS.Simple,minZoom:-1,maxZoom:9,zoomSnap:0.25,attributionControl:false,preferCanvas:true,doubleClickZoom:false});
  L.tileLayer(STATIC?dataUrl(META.area,'tiles/{z}/{x}/{y}.jpg'):`/tiles/${META.area}/{z}/{x}/{y}.jpg`,{maxNativeZoom:META.zmax,maxZoom:9,minZoom:-1,tileSize:256,noWrap:true,bounds:bnds(META.bbox)}).addTo(map);
  map.fitBounds(bnds(META.bbox));
@@ -212,7 +268,7 @@ async function init(){setupTH();
  buildList();const v=list.findIndex(k=>FR.q[k]&&FR.split[k]===1);selectIdx(v<0?0:v,true);
 }
 const tog=(l,on)=>on?l.addTo(map):l.remove();
-function applyVis(){draw();if(heat)tog(heat,vis.heat);if(mapWin)tog(mapWin,vis.mapwin);tog(G.cand,vis.cand);tog(G.fine,vis.fine);tog(G.gtline,vis.gtline)}
+function applyVis(){draw();if(heat)tog(heat,vis.heat);if(mapWin)tog(mapWin,vis.mapwin);tog(G.cand,vis.cand);tog(G.fine,vis.fine);tog(G.gtline,vis.gtline);tog(G.ndt,vis.ndt)}
 function setMode(m){clickMode=m;const b=$('mode');b.hidden=!m;b.textContent=m==='prior'?'לחצו על המפה כדי לקבוע את מרכז ההשערה (Esc לביטול)':m==='place'?'לחצו על המפה כדי להניח את הסריקה (Esc לביטול)':m==='sv'?'לחצו על המפה כדי לבחור נקודה לתצוגת רחוב (Esc לביטול)':'';
  $('setprior').classList.toggle('armed',m==='prior');$('place').classList.toggle('armed',m==='place');$('svpick').classList.toggle('armed',m==='sv');map.getContainer().style.cursor=m?'crosshair':''}
 function onKey(e){if(e.target.tagName==='INPUT'&&e.target.type!=='range'||e.target.tagName==='SELECT')return;const st=e.shiftKey?0.2:2,k=e.key.toLowerCase();
@@ -242,7 +298,7 @@ function buildList(){const p=$('pool').value,q=$('qonly').checked;list=[];for(le
  $('fslider').max=Math.max(0,list.length-1);if(!list.length)toast('המאגר ריק','info')}
 function selectIdx(i,place){if(!list.length)return;cur=(i+list.length)%list.length;$('fslider').value=cur;return loadScan(FR.ts[list[cur]],place)}
 function selectFrame(k,place){let i=list.indexOf(k);if(i<0){$('pool').value='all';$('qonly').checked=false;buildList();drawTraj();i=list.indexOf(k);$('pnote').textContent='הפריים מחוץ למאגר שנבחר — המאגר הוחלף ל-train+val'}else $('pnote').textContent='';return selectIdx(i,place)}
-function clearResults(){clearTimeout(autoT);clearComputed();runSeq++;if(heat){heat.remove();heat=null}if(mapWin){mapWin.remove();mapWin=null}G.cand.clearLayers();G.fine.clearLayers();G.gtline.clearLayers();last=null;setStale(false);
+function clearResults(){clearTimeout(autoT);clearComputed();runSeq++;if(heat){heat.remove();heat=null}if(mapWin){mapWin.remove();mapWin=null}G.cand.clearLayers();G.fine.clearLayers();G.gtline.clearLayers();G.ndt.clearLayers();last=null;setStale(false);
  RES_ST.forEach(s=>setStage(s,'idle','',''));$('kpi').className='kpi empty';$('kpi').textContent='עוד לא הורץ לסריקה הזו. לחצו "מקם" (או R).';$('heatleg').hidden=true}
 async function loadScan(ts,place){const seq=++loadSeq;const pm=$('ptsmode').value,n=pm==='all'?0:pm==='off'?1:8000;busy('scan','טוען סריקה…');setStage('bev','run');
  let d;try{d=await J(`/api/scan/${ts}?n=${n}`)}catch(e){busy('scan');setStage('bev','err',`<span class="bad">${e.message}</span>`);toast(e.message);return}
@@ -251,7 +307,8 @@ async function loadScan(ts,place){const seq=++loadSeq;const pm=$('ptsmode').valu
  const k=FR.ts.indexOf(ts);$('tsin').value=ts;
  $('finfo').innerHTML=`<b>${cur+1}/${list.length}</b> · frame #${k} · <span style="color:${SPC[FR.split[k]]};font-weight:600">${d.split}</span>${d.query?' · <b>benchmark query</b>':''}<br>`+
   `<span class="ltr" style="display:inline-block">ts ${ts}</span> · ${pm==='off'?'':d.n.toLocaleString()+'/'}${d.total.toLocaleString()} נק'${pm==='off'?' (לא מוצגות)':''}`;
- G.marks.clearLayers();L.circleMarker(ll(gt[0],gt[1]),{radius:7,color:'#16c60c',weight:3,fill:false,interactive:false}).addTo(G.marks);
+ G.marks.clearLayers();L.circleMarker(ll(gt[0],gt[1]),{radius:7,color:'#16c60c',weight:3,fill:false,interactive:false}).addTo(G.marks)
+  .bindTooltip('GT',{permanent:true,direction:'top',offset:[0,-6],className:'gtlab'});
  if(newScan){clearResults();bevStage(ts,d)}else setStage('bev','done');
  if(place){setPose(gt[0],gt[1],deg(gt[2]));const m=$('pinit').value;if(m==='gt')setPriorXY(gt[0],gt[1],deg(gt[2]));else if(m==='noise')noisyPrior();drawPrior(false);
   if(!map.getBounds().pad(-0.2).contains(ll(gt[0],gt[1]))||map.getZoom()<4)map.setView(ll(gt[0],gt[1]),Math.max(map.getZoom(),4.5))}else draw();
@@ -307,9 +364,9 @@ function showScore(d,x,y,yaw){const ref=last?.score,pc=d.per_channel,mx=Math.max
 // ---------- localize ----------
 async function runLoc(o={}){if(!lastTs){toast('אין סריקה נבחרת','info');return}clearTimeout(autoT);
  const pr=o.prior||priorObj();if(!isFinite(pr.x)||!isFinite(pr.y)){toast('מרכז ההשערה לא תקין');return}
- const seq=++runSeq,ts=lastTs;RES_ST.forEach(s=>setStage(s,'run'));busy('loc','מריץ localize…');const t0=performance.now();
- try{const d=await J('/api/localize',{ts,variant:variant(),device:dev(),threads:thr(),prior:pr,coarse_res:+$('cres').value,fine:$('fine').checked,k:Math.max(1,+$('kc').value||5)});
-  if(seq!==runSeq||ts!==lastTs)return;d.rtt=performance.now()-t0;d.kind=o.kind||'loc';last=d;setStale(false);
+ const seq=++runSeq,ts=lastTs;RES_ST.forEach(s=>setStage(s,'run'));busy('loc',ndtOn()?'מריץ localize + NDT…':'מריץ localize…');const t0=performance.now();
+ try{const d=await J('/api/localize',{ts,variant:variant(),device:dev(),threads:thr(),prior:pr,coarse_res:+$('cres').value,fine:$('fine').checked,k:Math.max(1,+$('kc').value||5),...(ndtOn()?{ndt:$('ndt').value,ndt_preset:$('ndtp').value}:{})});
+  if(seq!==runSeq||ts!==lastTs)return;d.rtt=performance.now()-t0;d.kind=o.kind||'loc';d.ts=ts;last=d;setStale(false);
   if(d.snapped){
    d.requestedPrior={...pr};clearComputed();const q=d.prior;
    computedRect=L.rectangle([ll(q.x-q.radius,q.y-q.radius),ll(q.x+q.radius,q.y+q.radius)],{color:'#f59e0b',weight:2,dashArray:'3 5',fill:false,interactive:false}).addTo(map);
@@ -329,11 +386,7 @@ function show(d,movePose){
    L.polyline([ll(c.coarse.x,c.coarse.y),ll(c.x,c.y)],{color:col,weight:2,interactive:false}).addTo(G.fine)}
   L.marker(ll(c.x,c.y),{icon:L.divIcon({className:'',html:`<div class="cnum${best?' best':''}">${i+1}</div>`}),zIndexOffset:best?800:700}).addTo(G.cand)
    .bindTooltip(`#${i+1}${best?' (נבחר)':''} · fine ${f(c.score,1)} · coarse ${f(c.coarse_score,1)} · err ${f(c.err_m,1)} m`).on('click',e=>{L.DomEvent.stop(e);setPose(c.x,c.y,c.yaw_deg)})});
- L.polyline([ll(d.pose.x,d.pose.y),ll(gt[0],gt[1])],{color:'#ff6b6b',weight:2,dashArray:'5 4',interactive:false}).addTo(G.gtline);
- applyVis();if(movePose)setPose(d.pose.x,d.pose.y,d.pose.yaw_deg);
- const ok=isOk(d.err_m,d.err_deg),mid=!ok&&d.err_m<2*TH.m;
- $('kpi').className='kpi';$('kpi').innerHTML=`<div class="${ok?'ok':'bad'}"><b>${f(d.err_m)} m</b><small>שגיאת מיקום</small></div><div class="${d.err_deg<TH.deg?'ok':'bad'}"><b>${f(d.err_deg,1)}°</b><small>שגיאת yaw</small></div>
-  <div title="match = חיפוש+עידון על המכשיר · prep = דיסק+BEV · rtt = כולל רשת ו-heatmap"><b>${f((d.t_match??d.t_s)*1000,0)} ms</b><small>match · ${devlabel(d.device)}${d.device==='cpu'?' ×'+d.threads:''} · prep ${f((d.t_prep||0)*1000,0)} · rtt ${f(d.rtt,0)}</small></div><div style="grid-column:1/-1" class="muted">מודל: <b>${vlabel(d.variant)}</b>${vbadge(d.variant)}${d.margin!=null&&Math.abs(d.margin)<1e-6&&d.candidates.length>1?' <span class="note">· ציון שטוח (כל המועמדים שווים) — המפה ריקה כאן</span>':''}</div>`;
+ showNdt(d.ndt);applyVis();finalView(d,movePose);
  const g=d.grid,pr=d.prior;
  if(d.map_crop){const half=pr.radius+40,bx=(1-pr.radius/half)*50;
   setStage('map','done',`<div class="thumbs"><div class="thumb"><img src="${d.map_crop.png}"><div class="box" style="inset:${bx}%"></div><div class="ctr" style="background:#60a5fa"></div></div><div class="kv">
@@ -352,12 +405,10 @@ function show(d,movePose){
  const tf=(d.times.total-d.times.coarse)*1000;
  setStage('fine',g&&g.fine?'done':'idle',g&&g.fine?`<div class="kv"><span>שלב</span><span>${g.fine_res} m, yaw 0.5°, חלון ±3 m / ±3° סביב כל מועמד</span>
   <span>הזזה coarse→fine</span><span>${sh.length?`ממוצע ${f(sh.reduce((a,b)=>a+b,0)/sh.length)} m · נבחר ${f(sh[0])} m`:'–'}</span></div>
-  <div class="hint">במפה: עיגול מקווקו = שיא coarse, קו = ההזזה, מספר = המיקום אחרי עידון. עידון NDT/2D (tools/eval_ndt.py, eval_2d.py) אינו חלק מהממשק.</div>`:'<span class="muted">כבוי — ההערכה היא שיא ה-coarse.</span>',g&&g.fine?`${f(tf,0)} ms`:'off');
+  <div class="hint">במפה: עיגול מקווקו = שיא coarse, קו = ההזזה, מספר = המיקום אחרי עידון. עידון NDT 3D — שלב 7 (בחירה בשלב 3).</div>`:'<span class="muted">כבוי — ההערכה היא שיא ה-coarse.</span>',g&&g.fine?`${f(tf,0)} ms`:'off');
  setStage('score','done',`<div class="kv"><span>ציון</span><span><b>${f(d.score,1)}</b> (fine + coarse)</span><span>margin</span><span>${d.margin==null?'– (מועמד יחיד)':f(d.margin,1)} <small class="muted">(לא מדד ביטחון אמין)</small></span>
   <span>הערכה</span><span>${f(d.pose.x)}, ${f(d.pose.y)} · ${f(wrap(d.pose.yaw_deg),1)}°</span></div><canvas class="chart" id="yawc"></canvas>`,`${f(d.times.total*1000,0)} ms`);
  drawYaw(d);
- setStage('gt',ok?'done':'err',`<div><span class="badge ${ok?'ok':mid?'mid':'bad'}">${ok?'✓ הצלחה':mid?'≈ קרוב':'✗ כשל'}</span> ${f(d.err_m)} m · ${f(d.err_deg,2)}° <small class="muted">(הצלחה = &lt;1 m ו-&lt;5°)</small></div>
-  <div class="kv"><span>GT</span><span>${f(gt[0])}, ${f(gt[1])} · ${f(wrap(deg(gt[2])),1)}°</span><span>המועמד הקרוב</span><span>${(()=>{const b=d.candidates.reduce((a,c,i)=>c.err_m<a[0]?[c.err_m,i]:a,[1e9,0]);return `#${b[1]+1} · ${f(b[0])} m`})()}</span></div>`,ok?'✓':'✗');
  if(d.requestedPrior){const p=d.requestedPrior,q=d.prior;$('kpi').insertAdjacentHTML('beforeend',`<div style="grid-column:1/-1" class="muted">דמו סטטי: חלון כתום = חיפוש מחושב מראש. פער מההשערה המבוקשת: ${f(Math.hypot(q.x-p.x,q.y-p.y),1)} m, ${f(Math.abs(wrap(q.yaw_deg-p.yaw_deg)),1)}°. התוצאות אינן חישוב חדש בנקודה המבוקשת.</div>`)}
  if(d.kind==='refine')$('kpi').insertAdjacentHTML('beforeend','<div style="grid-column:1/-1" class="muted">עידון מקומי מהמיקום הנוכחי (±3 m, ±3°)</div>')}
 function drawYaw(d){const cv=$('yawc');if(!cv||!d.yaw_profile)return;const g=cv.getContext('2d'),W=cv.width=cv.clientWidth,H=cv.height=cv.clientHeight;
@@ -374,8 +425,8 @@ async function randomTrial(){if(!list.length)return;cur=Math.floor(Math.random()
 // ---------- batch ----------
 async function runBatch(){const ev=$('bevery').checked&&!$('bfix').checked;G.batch.clearLayers();$('bjson').disabled=true;$('brun').disabled=true;
  const n=ev?list.length:+$('bn').value,nv=selVariants().length*selDevs().reduce((a,d)=>a+(d==='cpu'?(selThr()||[1]).length:1),0),t0=performance.now();$('bcmp').innerHTML='';const tick=setInterval(()=>{$('bsum').innerHTML=`<span class="muted">רץ… ${((performance.now()-t0)/1000).toFixed(0)} שנ' (${n.toLocaleString()} ניסויים × ${nv} מודלים, הגדרות${selDevs().includes('cpu')?' · CPU איטי פי ~10':''})</span>`},500);
- busy('batch',`אצווה: ${n} ניסויים…`);
- try{const d=await J('/api/batch',{split:$('pool').value,queries_only:$('qonly').checked,n:+$('bn').value,every:ev,seed:+$('bseed').value,ts:$('bfix').checked?lastTs:null,pos_err:+$('nerr').value,radius:+$('prad').value,yaw_err:+$('nyaw').value,yaw_range:+$('pyr').value,coarse_res:+$('cres').value,variants:selVariants(),devices:selDevs(),threads:thr(),threads_sweep:selThr(),workers:Math.max(1,+$('bwork').value||6)});
+ busy('batch',`אצווה: ${n} ניסויים${!$('bndt').disabled&&$('bndt').value!=='off'?' + NDT':''}…`);
+ try{const d=await J('/api/batch',{split:$('pool').value,queries_only:$('qonly').checked,n:+$('bn').value,every:ev,seed:+$('bseed').value,ts:$('bfix').checked?lastTs:null,pos_err:+$('nerr').value,radius:+$('prad').value,yaw_err:+$('nyaw').value,yaw_range:+$('pyr').value,coarse_res:+$('cres').value,variants:selVariants(),devices:selDevs(),threads:thr(),threads_sweep:selThr(),workers:Math.max(1,+$('bwork').value||6),ndt:$('bndt').disabled?'off':$('bndt').value,ndt_preset:$('ndtp').value});
   batchData=d;showCmp(d);showRun(0)}
  catch(e){$('bsum').innerHTML=`<span class="bad">${e.message}</span>`;toast(e.message)}
  finally{clearInterval(tick);busy('batch');$('brun').disabled=false}}
@@ -386,26 +437,38 @@ function showCmp(d){const R=d.runs||[{variant:d.summary.variant,rows:d.rows,summ
  if(R.length<2){$('bcmp').innerHTML='';return}
  R.forEach(r=>{r.st=batchStats(r)});const best=(k,lo)=>{const v=R.map(r=>r.summary[k]);return lo?Math.min(...v):Math.max(...v)},bst=k=>Math.max(...R.map(r=>r.st[k])),bstl=k=>Math.min(...R.map(r=>r.st[k])),pc=(s,k)=>(100*s[k]/R[0].summary.n).toFixed(1)+'%';
  const b1=bst('ok_th'),b2=bst('ok_loose'),bg=bstl('gross_th'),bm=bstl('median_m'),bt=best('median_t_match',1),bf=best('fps');
- $('bcmp').innerHTML=`<div class="muted">השוואת הגדרות · ${R[0].summary.n} ניסויים זהים · לחצו על שורה לפירוט</div><table><thead><tr><th>מודל · משאב</th><th>${thTxt()}</th><th>&lt;${2*TH.m} m</th><th>gross &gt;${TH.gross}</th><th>חציון m</th><th title="חציון זמן match (p90 בריחוף)">match ms</th><th title="חציון דיסק+BEV">prep ms</th><th title="סריקות לשנייה בפועל">fps</th></tr></thead><tbody>${R.map((r,i)=>{const s=r.summary;
-  return `<tr data-i="${i}" class="${i===0?'sel':''}"><td style="text-align:right">${rlabel(r)} ${vbadge(r.variant)}${s.flat>s.n/2?' <span class="note" title="רוב הציונים שטוחים — המפה ריקה באזור">⚠</span>':''}</td><td class="${r.st.ok_th===b1?'best':''}">${pc(r.st,'ok_th')}</td><td class="${r.st.ok_loose===b2?'best':''}">${pc(r.st,'ok_loose')}</td><td class="${r.st.gross_th===bg?'best':''}">${pc(r.st,'gross_th')}</td><td class="${r.st.median_m===bm?'best':''}">${f(r.st.median_m)}</td><td class="${s.median_t_match===bt?'best':''}" title="p90 ${f((s.p90_t_match??0)*1000,0)} ms">${f((s.median_t_match??s.median_t_s)*1000,0)}</td><td>${f((s.median_t_prep??0)*1000,0)}</td><td class="${s.fps===bf?'best':''}">${f(s.fps??0,1)}</td></tr>`}).join('')}</tbody></table>
+ $('bcmp').innerHTML=`<div class="muted">השוואת הגדרות · ${R[0].summary.n} ניסויים זהים · לחצו על שורה לפירוט</div><table><thead><tr><th>מודל · משאב</th><th>${thTxt()}</th><th>&lt;${2*TH.m} m</th><th>gross &gt;${TH.gross}</th><th>חציון m</th><th title="חציון זמן match (p90 בריחוף)">match ms</th><th title="חציון דיסק+BEV">prep ms</th><th title="סריקות לשנייה בפועל">fps</th>${R.some(hasNdt)?`<th title="אחוז ההצלחה של ה-FFT לבדו באותה ריצה (לפני NDT)">FFT בלבד</th><th>NDT ms</th>`:''}</tr></thead><tbody>${R.map((r,i)=>{const s=r.summary,fs=hasNdt(r)?batchStats(r,true):null;
+  return `<tr data-i="${i}" class="${i===0?'sel':''}"><td style="text-align:right">${rlabel(r)} ${vbadge(r.variant)}${s.flat>s.n/2?' <span class="note" title="רוב הציונים שטוחים — המפה ריקה באזור">⚠</span>':''}</td><td class="${r.st.ok_th===b1?'best':''}">${pc(r.st,'ok_th')}</td><td class="${r.st.ok_loose===b2?'best':''}">${pc(r.st,'ok_loose')}</td><td class="${r.st.gross_th===bg?'best':''}">${pc(r.st,'gross_th')}</td><td class="${r.st.median_m===bm?'best':''}">${f(r.st.median_m)}</td><td class="${s.median_t_match===bt?'best':''}" title="p90 ${f((s.p90_t_match??0)*1000,0)} ms">${f((s.median_t_match??s.median_t_s)*1000,0)}</td><td>${f((s.median_t_prep??0)*1000,0)}</td><td class="${s.fps===bf?'best':''}">${f(s.fps??0,1)}</td>${R.some(hasNdt)?`<td>${fs?pc(fs,'ok_th'):'–'}</td><td>${fs?f(s.median_t_ndt*1000,0):'–'}</td>`:''}</tr>`}).join('')}</tbody></table>
   <div class="hint">⚠ = ציון שטוח ברוב הניסויים (אין כיסוי של קווי המתאר באזור). תוצאות val בלבד — preliminary.</div>`;
  $('bcmp').querySelectorAll('tbody tr').forEach(tr=>tr.onclick=()=>{$('bcmp').querySelectorAll('tr').forEach(t=>t.classList.toggle('sel',t===tr));showRun(+tr.dataset.i)})}
-function showRun(i){const d=batchData,R=d.runs||[{variant:d.summary.variant,rows:d.rows,summary:d.summary}],run=R[i];batchRun=run;G.batch.clearLayers();
+let batchIdx=0;
+function showRun(i){const d=batchData,R=d.runs||[{variant:d.summary.variant,rows:d.rows,summary:d.summary}],run=R[i];batchRun=run;batchIdx=i;G.batch.clearLayers();
  {const s=run.summary,st=batchStats(run),pc=v=>(100*v/s.n).toFixed(1)+'%';
   $('bsum').innerHTML=`<div class="kpi"><div class="ok"><b>${pc(st.ok_th)}</b><small>${thTxt()} (${st.ok_th}/${s.n})</small></div><div><b>${pc(st.ok_loose)}</b><small>&lt;${2*TH.m} m</small></div><div class="${st.gross_th?'bad':'ok'}"><b>${pc(st.gross_th)}</b><small>gross &gt;${TH.gross} m</small></div>
    <div><b>${f(st.median_m)} m</b><small>חציון שגיאה</small></div><div><b>${f((s.median_t_match??s.median_t_s)*1000,0)} ms</b><small>match (p90 ${f((s.p90_t_match??0)*1000,0)})</small></div><div><b>${f((s.median_t_prep??0)*1000,0)} ms</b><small>prep (דיסק+BEV)</small></div><div><b>${f(s.wall_s,1)} s</b><small>זמן כולל · ${f(s.fps??0,1)} fps</small></div>
+   ${hasNdt(run)?(()=>{const fs=batchStats(run,true);return `<div style="grid-column:1/-1" class="ndtline">FFT בלבד <b>${pc(fs.ok_th)}</b> (חציון ${f(fs.median_m)} m) → <b>אחרי NDT ${pc(st.ok_th)}</b> (חציון ${f(st.median_m)} m) · NDT ${d.params?.ndt==='all'?'ndt5':'ndt1'} חציון ${f(s.median_t_ndt*1000,0)} ms (p90 ${f(s.p90_t_ndt*1000,0)}) · השתפרו ${run.rows.filter(r=>isOk(r.err_m,r.err_deg)&&!isOk(r.fft_err_m,r.fft_err_deg)).length}, הורעו ${run.rows.filter(r=>!isOk(r.err_m,r.err_deg)&&isOk(r.fft_err_m,r.fft_err_deg)).length}</div>`})():''}
    <div style="grid-column:1/-1" class="muted">מודל: <b>${vlabel(run.variant)}</b>${vbadge(run.variant)} · משאב: <b>${devlabel(run.device||s.device)}${(run.device||s.device)==='cpu'?' ×'+(run.threads??s.threads)+' threads':''}</b> · ${s.workers??6} prefetch workers</div></div>`;
-  const rows=run.rows;hist(rows);$('bjson').disabled=false;
-  $('btab').innerHTML=rows.map(r=>`<tr data-i="${r.i}" class="${isOk(r.err_m,r.err_deg)?'ok':'bad'}"><td>${r.i}</td><td class="ltr">${r.split[0]}·${r.ts.slice(-6)}</td><td>${f(r.err_m)}</td><td>${f(r.err_deg,1)}</td><td>${f(r.margin,1)}</td><td>${f(r.t_s*1000,0)}</td></tr>`).join('');
-  rows.forEach(r=>{const o=isOk(r.err_m,r.err_deg);if(!o||rows.length<400)L.polyline([ll(r.gt.x,r.gt.y),ll(r.pose.x,r.pose.y)],{color:o?'#16c60c':'#f00',weight:2}).addTo(G.batch);L.circleMarker(ll(r.pose.x,r.pose.y),{radius:3,color:o?'#16c60c':'#f00'}).addTo(G.batch)});
+  const rows=run.rows,nd=hasNdt(run);hist(rows);$('bjson').disabled=false;
+  document.querySelector('#btbl thead').innerHTML=`<tr><th>#</th><th>ts</th><th title="המיקום האמיתי (GT) של הסריקה, x,y במטרים">GT x,y</th><th title="ההערכה הסופית${nd?' (אחרי NDT)':''}">הערכה x,y${nd?' (NDT)':''}</th><th>err m</th><th>err °</th>${nd?'<th title="הערכת ה-FFT לבדו">FFT x,y</th><th title="שגיאת ה-FFT לבדו">FFT m</th>':''}<th>margin</th><th>ms</th></tr>`;
+  const xy_=p=>`${f(p.x,1)}, ${f(p.y,1)}`;
+  $('btab').innerHTML=rows.map(r=>`<tr data-i="${r.i}" class="${isOk(r.err_m,r.err_deg)?'ok':'bad'}"><td>${r.i}</td><td class="ltr">${r.split[0]}·${r.ts.slice(-6)}</td><td class="ltr">${xy_(r.gt)}</td><td class="ltr">${xy_(r.pose)}</td><td>${f(r.err_m)}</td><td>${f(r.err_deg,1)}</td>${nd?`<td class="ltr">${xy_(r.fft_pose)}</td><td class="${isOk(r.fft_err_m,r.fft_err_deg)?'ok':'bad'}">${f(r.fft_err_m)}</td>`:''}<td>${f(r.margin,1)}</td><td>${f(r.t_s*1000,0)}</td></tr>`).join('');
+  rows.forEach(r=>{const o=isOk(r.err_m,r.err_deg),c=o?'#16c60c':'#f00',g=ll(r.gt.x,r.gt.y),e=ll(r.pose.x,r.pose.y);
+   const tip=`#${r.i} · GT ${f(r.gt.x,1)}, ${f(r.gt.y,1)} · ${f(wrap(r.gt.yaw_deg),0)}°<br>הערכה${nd?' (NDT)':''} ${f(r.pose.x,1)}, ${f(r.pose.y,1)} · ${f(r.err_m)} m`+(nd?`<br>FFT ${f(r.fft_pose.x,1)}, ${f(r.fft_pose.y,1)} · ${f(r.fft_err_m)} m`:'');
+   if(!o||rows.length<400)L.polyline([g,e],{color:c,weight:2}).addTo(G.batch);
+   if(nd&&rows.length<400)L.polyline([ll(r.fft_pose.x,r.fft_pose.y),e],{color:'#0369a1',weight:1.5,dashArray:'3 3'}).addTo(G.batch);
+   if(nd)L.circleMarker(ll(r.fft_pose.x,r.fft_pose.y),{radius:3,color:'#0369a1',fillOpacity:0,weight:1.5}).addTo(G.batch);
+   L.circleMarker(e,{radius:3,color:c}).addTo(G.batch);
+   if($('bgt').checked){const m=L.circleMarker(g,{radius:5,color:'#14532d',weight:2,fillColor:'#22c55e',fillOpacity:.9}).addTo(G.batch);m.bindTooltip(rows.length<=80?String(r.i):'',{permanent:rows.length<=80,direction:'top',className:'gtlab',offset:[0,-4]});m.bindPopup(tip)}
+   else L.circleMarker(e,{radius:9,opacity:0,fillOpacity:0}).addTo(G.batch).bindPopup(tip)});
   document.querySelectorAll('#btab tr').forEach(tr=>tr.onclick=()=>openBatchRow(rows[+tr.dataset.i],tr));
   document.querySelectorAll('#btbl th').forEach((th,j)=>th.onclick=()=>sortBatch(j))}}
+$('bgt')&&($('bgt').onchange=()=>{if(batchData)showRun(batchIdx)});
 function hist(rows){const c=$('bhist');c.hidden=false;const W=c.width=c.clientWidth,H=c.height=c.clientHeight,g=c.getContext('2d');
  const B=[['<0.5',0,.5],['0.5–1',.5,1],['1–2',1,2],['2–5',2,5],['5–10',5,10],['>10',10,1e9]],cnt=B.map(b=>rows.filter(r=>r.err_m>=b[1]&&r.err_m<b[2]).length),mx=Math.max(...cnt,1),bw=W/B.length;
  g.font='10px system-ui';g.textAlign='center';B.forEach((b,i)=>{const h=(H-26)*cnt[i]/mx;g.fillStyle=b[1]<TH.m?'#16a34a':b[1]<TH.gross?'#d97706':'#dc2626';g.fillRect(i*bw+4,H-14-h,bw-8,h);g.fillStyle='#334155';g.fillText(b[0]+' m',i*bw+bw/2,H-3);g.fillText(cnt[i],i*bw+bw/2,H-17-h)})}
-let sortDir=1;function sortBatch(j){if(!batchRun)return;const key=[r=>r.i,r=>r.ts,r=>r.err_m,r=>r.err_deg,r=>r.margin??-1e9,r=>r.t_s][j];sortDir=-sortDir;
+let sortDir=1;function sortBatch(j){if(!batchRun)return;const K=[r=>r.i,r=>r.ts,r=>r.gt.x,r=>r.pose.x,r=>r.err_m,r=>r.err_deg,...(hasNdt(batchRun)?[r=>r.fft_pose.x,r=>r.fft_err_m]:[]),r=>r.margin??-1e9,r=>r.t_s],key=K[j];sortDir=-sortDir;
  const tb=$('btab'),rows=[...tb.rows];rows.sort((a,b)=>{const A=key(batchRun.rows[+a.dataset.i]),Bv=key(batchRun.rows[+b.dataset.i]);return (A>Bv?1:A<Bv?-1:0)*sortDir});rows.forEach(r=>tb.appendChild(r))}
-async function openBatchRow(r,tr){if(r.variant&&r.variant!==variant()){$('variant').value=r.variant;showVinfo()}if(r.device){$('rdev').value=r.device;updTag();if(r.threads)$('thr').value=r.threads}document.querySelectorAll('#btab tr').forEach(t=>t.classList.remove('sel'));tr.classList.add('sel');
+async function openBatchRow(r,tr){if(!$('ndt').disabled){$('ndt').value=r.fft_err_m!=null?(batchData.params?.ndt||'best'):'off'}if(r.variant&&r.variant!==variant()){$('variant').value=r.variant;showVinfo()}if(r.device){$('rdev').value=r.device;updTag();if(r.threads)$('thr').value=r.threads}document.querySelectorAll('#btab tr').forEach(t=>t.classList.remove('sel'));tr.classList.add('sel');
  const k=FR.ts.indexOf(r.ts);let i=list.indexOf(k);if(i>=0){cur=i;$('fslider').value=i}
  const d=await loadScan(r.ts,false);if(!d)return;const p=r.prior;setPriorXY(p.x,p.y,p.yaw_deg);$('prad').value=p.radius;$('pyr').value=p.yaw_range_deg;drawPrior();
  setPose(p.x,p.y,p.yaw_deg);map.setView(ll(r.gt.x,r.gt.y),Math.max(map.getZoom(),4.5));runLoc({prior:p})}

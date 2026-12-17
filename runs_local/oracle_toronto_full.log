@@ -1,0 +1,38 @@
+train 5245845
+val 3307988
+label frac {0: 0.0392, 1: 0.0034, 2: 0.0123, 3: 0.0205, 255: 0.9245}
+{
+ "train": {
+  "cells": 1557220,
+  "iou": {
+   "ground": 0.892,
+   "low": 0.331,
+   "building": 0.959,
+   "tall": 0.785
+  },
+  "miou": 0.742,
+  "iou_structure": 0.868,
+  "best_shift_seg_to_als_m(dx,dy)": [
+   0.0,
+   0.0
+  ]
+ },
+ "val": {
+  "cells": 864327,
+  "iou": {
+   "ground": 0.635,
+   "low": 0.108,
+   "building": 0.549,
+   "tall": 0.639
+  },
+  "miou": 0.483,
+  "iou_structure": 0.648,
+  "best_shift_seg_to_als_m(dx,dy)": [
+   0.0,
+   0.0
+  ]
+ }
+}
+layers_als 0.25 (3, 12680, 10120)
+layers_als 0.5 (3, 6340, 5060)
+layers_als 1.0 (3, 3170, 2530)

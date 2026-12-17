@@ -13,7 +13,8 @@
   <button class="pill" data-st="cand" data-tog="cand"><i>4</i>מועמדים</button>
   <button class="pill" data-st="fine" data-tog="fine"><i>5</i>עידון fine</button>
   <button class="pill" data-st="score"><i>6</i>ציון ובחירה</button>
-  <button class="pill" data-st="gt" data-tog="gtline"><i>7</i>מול GT</button>
+  <button class="pill" data-st="ndt" data-tog="ndt"><i>7</i>עידון NDT</button>
+  <button class="pill" data-st="gt" data-tog="gtline"><i>8</i>מול GT</button>
  </div>
  <div id="status"><span id="spin"></span><span id="stxt">מוכן</span><span id="dev" class="tag"></span></div>
 </header>
@@ -64,6 +65,11 @@
  <div class="row"><button id="refine" title="חיפוש צר (±3 m, ±3°) סביב הסמן הסגול">שפר מהמיקום הנוכחי</button>
   <label class="chk"><input type="checkbox" id="fine" checked> שלב עידון fine (0.25 m)</label>
   <label>k <input id="kc" type="number" value="5" min="1" max="20" style="width:46px"></label></div>
+ <div class="ndtbox" id="ndtbox"><div class="row"><label title="עידון 3D של הסריקה המלאה מול מפת ה-ALS (ענן נקודות אווירי), אחרי ה-FFT">עידון NDT (3D) <select id="ndt">
+   <option value="off">כבוי — רק FFT</option><option value="best">מהמועמד הנבחר (ndt1)</option><option value="all">מכל k המועמדים, הטוב לפי NDT (ndt5)</option></select></label>
+  <label title="fast: 5 איטרציות, 1500 נק' · מלא: 15 איטרציות, 4000 נק' (הגדרות eval_ndt.py)">הגדרה <select id="ndtp"><option value="default">מלא (15 it · 4000)</option><option value="fast">מהיר (5 it · 1500)</option></select></label></div>
+  <div class="row"><button id="ndtpose" title="NDT בלבד, מהמיקום והזווית של הסמן הסגול (בלי FFT)">◎ NDT מהמיקום הנוכחי</button></div>
+  <div id="ndtinfo" class="hint"></div></div>
  <div id="stale" class="stale" hidden>⚠ ההשערה זזה מאז ההרצה האחרונה — התוצאות למטה לא מעודכנות. לחצו "מקם".</div>
 </div></section>
 
@@ -81,7 +87,8 @@
  <div class="stage" id="st-cand"><h3><i>4</i>מועמדים (top-k, NMS 8 m)<em></em></h3><div class="sb"></div></div>
  <div class="stage" id="st-fine"><h3><i>5</i>עידון fine<em></em></h3><div class="sb"></div></div>
  <div class="stage" id="st-score"><h3><i>6</i>ציון ובחירה<em></em></h3><div class="sb"></div></div>
- <div class="stage" id="st-gt"><h3><i>7</i>שגיאה מול GT<em></em></h3><div class="sb"></div></div>
+ <div class="stage" id="st-ndt"><h3><i>7</i>עידון NDT (3D מול ALS)<em></em></h3><div class="sb"></div></div>
+ <div class="stage" id="st-gt"><h3><i>8</i>שגיאה מול GT — איפה המיקום הנכון<em></em></h3><div class="sb"></div></div>
 </div></section>
 
 <section class="card" id="c-man"><h2><i>5</i>הזזה ידנית וציון חי</h2><div class="cb">
@@ -101,8 +108,10 @@
  <div class="row" id="bdevs"><span class="muted">משאבים:</span></div>
  <div class="grid2"><label title="רשימת מספרי threads ל-CPU, למשל 1,2,4,8 — ריצה לכל ערך">threads (CPU) <input id="bthr" placeholder="ברירת מחדל: כמו בשלב 3"></label><label title="threads שטוענים סריקות ובונים BEV במקביל להתאמה">prefetch workers <input id="bwork" type="number" value="6" min="1" max="32"></label></div>
  <div class="hint">זמני ריצה: <b>match</b> = חיפוש FFT + עידון על המכשיר (מסונכרן); <b>prep</b> = טעינה מהדיסק + BEV (במקביל ב-workers); <b>fps</b> = סריקות/שנייה בפועל. לפני כל הגדרה רצה סריקת חימום שלא נספרת; טעינת שכבות המפה למכשיר לא נספרת.</div>
+ <div class="row"><label title="אם מופעל: ההערכה הסופית של כל ניסוי = אחרי NDT, ותוצאת ה-FFT לבדה נשמרת לצידה להשוואה">עידון NDT <select id="bndt"><option value="off">כבוי</option><option value="best">ndt1 (מהנבחר)</option><option value="all">ndt5 (מכל המועמדים)</option></select></label><span class="muted" id="bndtp"></span></div>
  <div class="row"><button id="brun" class="primary">▶ הרץ אצווה</button><button id="bjson" disabled>⬇ JSON</button></div>
  <div id="bcmp"></div><div id="bsum"></div><canvas id="bhist" hidden></canvas>
+ <label class="chk" title="סמן ירוק לכל סריקה = המיקום האמיתי (GT); לחיצה על סמן/שורה מציגה GT, הערכה ו-FFT"><input type="checkbox" id="bgt" checked> הצג את מיקום ה-GT של כל סריקה על המפה (ירוק; כחול חלול = FFT לפני NDT)</label>
  <div class="tblwrap"><table id="btbl"><thead><tr><th>#</th><th>ts</th><th>err m</th><th>err °</th><th>margin</th><th>ms</th></tr></thead><tbody id="btab"></tbody></table></div>
 </div></section>
 
@@ -134,12 +143,13 @@
  <div id="legend" class="mapbox">
   <div class="lh">מקרא <button id="legx" title="הסתר/הצג">–</button></div>
   <div id="legb">
-  <div><span class="sw ring" style="border-color:#16c60c"></span>GT</div>
+  <div><span class="sw ring" style="border-color:#16c60c"></span>GT — המיקום הנכון</div>
   <div><span class="sw dot" style="background:#a020f0"></span>הסריקה (ניתן לגרירה)</div>
   <div><span class="sw sq"></span>השערה (prior) ⊕ + אזור חיפוש</div>
   <div><span class="sw dot" style="background:#ff2d2d"></span>הערכה סופית</div>
   <div><span class="sw ring" style="border-color:#ff8c00"></span>שיא coarse → <span class="sw dot" style="background:#ff8c00"></span>אחרי עידון</div>
-  <div><span class="sw line"></span>שגיאה מול GT</div>
+  <div><span class="sw ring" style="border-color:#00b4d8"></span>מועמד → <span class="sw dot" style="background:#00b4d8"></span>אחרי NDT (◆ = נבחר)</div>
+  <div><span class="sw line"></span>מההערכה הסופית אל GT (המיקום הנכון)</div>
   <div class="lsub">נקודות: <span class="sw dot" style="background:#ff3b30"></span>גבוה &gt;2m <span class="sw dot" style="background:#ffcc00"></span>נמוך <span class="sw dot" style="background:#00e5ff"></span>סימון <span class="sw dot" style="background:#ddd"></span>קרקע</div>
   <div class="lsub" id="legtraj">מסלול: <span class="sw bar" style="background:#3b82f6"></span>train <span class="sw bar" style="background:#f59e0b"></span>val <span class="sw bar" style="background:#666"></span>test (חסום)</div>
   <div id="heatleg" hidden><div class="lsub">heatmap (max על yaw):</div><div class="cbar"></div><div class="cbl"><span id="hlo"></span><span id="hhi"></span></div></div>

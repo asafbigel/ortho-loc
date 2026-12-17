@@ -1,0 +1,39 @@
+id: C-0150
+text: '2D refinement after ortho FFT: flattened scan (structure 2-25 m, 1500 pts) on a truncated distance
+  field of 2D ALS edges/structure (Gauss-Newton, Cauchy 0.3->0.15 m) gives val <1m/5deg 75.8% (from 44.5%),
+  <0.5m 58.8%, median 0.45 m in 2.3 ms single-thread, matching 3D NDT ndt1 (73.5%, 144 ms); simulated
+  planar 2D laser (440 rays) 71.0% in 1.3 ms; 2D NDT 70.6%/26 ms. Train confirms (74.7->89.9%). Against
+  an ortho-only 2D map (segmentation edges+trees) no gain (48.5%; train 71.6 vs 74.7). Gross errors unchanged
+  (~22%); refining 5 candidates and picking min cost hurts (laser/ortho). Basin of ALS-dt: 94% converge
+  from 2 m, 38% from 3 m.'
+type: preliminary
+scope: Toronto Boreas val 1779 frames + train 969 (ortho FFT init)
+algorithms:
+- ndt
+evidence:
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/r2d_val.json
+  sha256: eccdf68924e3266b2a6f2bd3bfb1e8e2770981436d93c5567966b42bb0c11c24
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/r2d_train.json
+  sha256: 2551df626a8537e245d1d1736e608536e3e9d44711e94417900f68657c02d158
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/r2d_basin.json
+  sha256: 25b6df4d6437506ae364d4341f835dbe9addd0eb89e1d768395ea077d807f6bf
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/r2d_timing.json
+  sha256: bd3da8b6c892b59fc9dacc9e259912488144e11c05f5a08eff10fe1a030a160f
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/tools/eval_2d.py
+  sha256: 4dcc76b5162d55d9f23dedaf027c8824cc8f0cd618fc92fecf8a4b126b40f4f8
+n_independent: null
+confidence: '0.7'
+split_exposure: val
+supersedes: null
+created_by: copilot-session-1558718f
+created: '2026-12-16T12:06:59Z'
+reviewed_by: null
+history: []
+domains:
+- localization
+studies:
+- R3
+outcome: mixed
+conditions: 3DoF, roll/pitch from GT, init = ortho FFT best pose, 0.25 m 2D maps, single-thread numpy
+summary_he: עידון דו-ממדי (סריקה שטוחה/לייזר 2D מדומה) מול מפת ALS דו-ממדית משיג כמו NDT תלת-ממדי בפחות
+  מ-3ms; מול מפה מהתצלום בלבד אין שיפור

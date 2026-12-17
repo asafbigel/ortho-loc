@@ -111,6 +111,13 @@ canvas.chart{width:100%;height:84px;display:block;background:#fff;border:1px sol
 #svbox .svh button{background:transparent;border:0;color:#e5e7eb;font-size:14px;cursor:pointer;padding:0 4px}
 #svbox iframe{flex:1;border:0;width:100%;background:#111;border-radius:0 0 8px 8px}
 
+.ndtbox{border:1px dashed #67e8f9;border-radius:8px;padding:4px 7px;margin:6px 0;background:#ecfeff}
+.ndtbox.dis{opacity:.6;background:#f8fafc;border-color:var(--line)}
+.ndtn{width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;background:#00b4d8;color:#fff;font:700 11px system-ui;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 0 0 1px #0369a1}
+.ndtn.best{background:#0369a1;border-radius:3px;transform:rotate(45deg)}.ndtn.best span{transform:rotate(-45deg)}
+.gtlab{background:#16c60c;color:#fff;border:0;font-weight:700;box-shadow:0 1px 3px #0005}.gtlab:before{display:none}
+.arrow{font-size:16px;display:inline-block;line-height:1}
+.ndtline{background:#ecfeff;border:1px solid #a5f3fc;border-radius:6px;padding:3px 7px;font-size:12px}
 /* Touch-friendly map handles and responsive explorer. */
 .pose-touch,.prior-touch{display:grid;place-items:center;cursor:grab;touch-action:none}
 .pose-dot{width:14px;height:14px;border-radius:50%;background:#a020f0;border:2px solid #fff;box-shadow:0 0 3px #111}

@@ -11,9 +11,12 @@ The explorer shows every stage (scan BEV, map layers, coarse heatmap, candidates
 ## What is in this repo
 | path | content |
 |---|---|
-| `ortholoc/`, `tools/`, `ui/` | code (matcher, BEV, segmentation tools, explorer server + Leaflet client) |
+| `ortholoc/`, `tools/`, `ui/` | code (matcher, BEV, NDT / 2D refiners, segmentation tools, evaluation, figures, explorer server + Leaflet client). `ortholoc/boreas_traj.py` vendors the Boreas trajectory/motion-compensation class so the repo is self-contained |
 | `README_HE.md` | full documentation (Hebrew): results, UI guide, model variants, resources, Street View, zero-shot Munich |
-| `results/` | result JSONs ≤ 3 MB, figures |
+| `SUMMARY_HE.md`, `INDEX.md` | full Hebrew summary of the algorithm/experiments/results; index of every file, dataset path, result and lab record |
+| `results/` | all result JSONs, figures, the 36-slide Hebrew presentation (`presentation_ortho_loc.html`), the segmentation-UNet architecture doc (`architecture_seg_unet.html`), report, `deck/`, `arch/`, `train_replay/` |
+| `runs_local/` | raw run outputs/logs |
+| `docs/lab/` | research-lab records: knowledge pack (card / impl / open questions), agent skill, claims C-0146…C-0152 + hypothesis H-0017, work cards and logs of every Ortho-Loc session, paper metadata |
 | `data/tum/` | Munich area: map layers, tiles, georeference, **16 scans** (the live demo works on these) |
 | `site/` | static demo published by GitHub Pages (16 scans per area × 5×5 prior grid, precomputed with `tools/export_static_demo.py`) |
 

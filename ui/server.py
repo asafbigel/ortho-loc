@@ -31,10 +31,12 @@ from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ortholoc import bev as bevmod, match, scans, tum  # noqa: E402
+from ortholoc import bev as bevmod, match, ndt, scans, tum  # noqa: E402
+from ortholoc.frames import PREP  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=8812)
+ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 = reachable from the whole network")
 ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
 ap.add_argument("--variant", default="seg")
 ap.add_argument("--area", default="toronto_full" if (ROOT / "data/toronto_full/ui/tiles.json").exists() else "toronto")
@@ -93,6 +95,41 @@ def R(area=None) -> Region:
 
 
 R()
+
+# 3D NDT refinement (Toronto ALS train+val map; cache in data/ndt_cache). Not available for zero-shot areas (no 3D map).
+NDT = ndt.NDTMap(PREP, ROOT / "data" / "ndt_cache")
+NDT_LOCK = threading.Lock()
+
+
+def ndt_info(area=None):
+    rg = R(area)
+    if rg.kind != "boreas":
+        return dict(available=False, reason="אין מפת ALS תלת-ממדית לאזור הזה — NDT זמין רק בטורונטו")
+    if not NDT.available():
+        return dict(available=False, reason="קבצי מפת ה-ALS (train+val) אינם זמינים בהתקנה הזו")
+    return dict(NDT.status(), available=True, reason=None)
+
+
+def ndt_run(area, ts, q, inits, preset):
+    if preset not in ndt.PRESETS:
+        raise HTTPException(400, f"ndt_preset must be one of {list(ndt.PRESETS)}")
+    info = ndt_info(area)
+    if not info["available"]:
+        raise HTTPException(400, info["reason"])
+    with NDT_LOCK:
+        r = NDT.refine(q["points"], inits, **ndt.PRESETS[preset])
+    for tr in r["tracks"]:
+        p = tr["pose"]
+        tr["err_m"], tr["err_deg"] = errors(ts, p["x"], p["y"], math.radians(p["yaw_deg"]), area)
+        tr["init_err_m"], tr["init_err_deg"] = errors(ts, tr["init"]["x"], tr["init"]["y"], math.radians(tr["init"]["yaw_deg"]), area)
+    b = r["tracks"][r["best"]]
+    gz = q.get("z")
+    return dict(r, preset=preset, pose=b["pose"], score=b["score"], err_m=b["err_m"], err_deg=b["err_deg"],
+                ok=bool(b["err_m"] < 1 and b["err_deg"] < 5), z_err=(b["pose"]["z"] - float(gz)) if gz is not None else None)
+
+
+if ndt_info(A.area)["available"]:
+    threading.Thread(target=lambda: NDT.ensure(), daemon=True).start()  # ~3 s from cache
 COARSE_W = (3.0, 1.0, 0.0)
 FINE_W = (1.0, 1.0, 0.0)
 LOCK = threading.Lock()
@@ -301,7 +338,7 @@ def meta(area: str | None = None):
                 frames=dict(ts=FR["ts"], x=np.round(FR["x"], 2).tolist(), y=np.round(FR["y"], 2).tolist(),
                             yaw=np.round(FR["yaw"], 4).tolist(), split=FR["split"].astype(int).tolist(),
                             q=[int(t in q) for t in FR["ts"]]),
-                test_polygon=test_polygon(rg.name), variants=vs, resources=resources(), geo=geo(rg.name))
+                test_polygon=test_polygon(rg.name), variants=vs, resources=resources(), geo=geo(rg.name), ndt=ndt_info(rg.name))
 
 
 @app.get("/api/variants")
@@ -349,6 +386,8 @@ class LocIn(BaseModel):
     heatmap: bool = True
     device: str | None = None  # cuda | cpu (default: server --device)
     threads: int | None = None  # torch intra-op CPU threads (default: all cores)
+    ndt: str | None = None  # None/off | best (NDT from the best FFT candidate) | all (from all k candidates, max NDT score)
+    ndt_preset: str = "default"  # fast | default
 
 
 def make_prior(p: PriorIn):
@@ -470,12 +509,39 @@ def run_loc(L: LocIn, q=None, bevs=None, t_prep=None):
         ci = int(round((x - c0["x0"]) / c0["res"])); ri = int(round((c0["y1"] - y) / c0["res"]))
         if 0 <= ri < Vv.shape[1] and 0 <= ci < Vv.shape[2]:
             out["yaw_profile"] = dict(yaw_deg=[math.degrees(float(a)) for a in c0["yaws"]], score=Vv[:, ri, ci].float().cpu().tolist())
+    if L.ndt and L.ndt != "off":
+        if L.ndt not in ("best", "all"):
+            raise HTTPException(400, "ndt must be off | best | all")
+        cs = r["candidates"][:1] if L.ndt == "best" else r["candidates"]
+        out["ndt"] = dict(ndt_run(L.area, L.ts, q, [tuple(map(float, c[:3])) for c in cs], L.ndt_preset), mode=L.ndt)
     return out
 
 
 @app.post("/api/localize")
 def localize(L: LocIn):
     return _fin(run_loc(L))
+
+
+class NdtIn(BaseModel):
+    ts: str
+    area: str | None = None
+    x: float
+    y: float
+    yaw_deg: float
+    ndt_preset: str = "default"
+
+
+@app.get("/api/ndt")
+def ndt_status(area: str | None = None):
+    return _fin(ndt_info(area))
+
+
+@app.post("/api/ndt")
+def ndt_from_pose(N: NdtIn):
+    """NDT alone from a given pose (e.g. the purple marker after dragging)."""
+    check(N.ts, N.area)
+    q = R(N.area).load(N.ts)
+    return _fin(dict(ndt_run(N.area, N.ts, q, [(N.x, N.y, math.radians(N.yaw_deg))], N.ndt_preset), mode="pose"))
 
 
 class ScoreIn(BaseModel):
@@ -534,6 +600,8 @@ class BatchIn(BaseModel):
     devices: list[str] | None = None  # compare devices on the same frames and priors
     threads_sweep: list[int] | None = None  # CPU runs: one run per thread count
     workers: int = 6  # disk+BEV prefetch threads (overlap with matching)
+    ndt: str | None = None  # off | best | all: final pose = NDT; FFT-only errors kept in fft_err_m/fft_err_deg
+    ndt_preset: str = "default"
 
 
 def _fin(v):
@@ -554,6 +622,11 @@ def summarize(rows, t0):
                 wall_s=time.perf_counter() - t0, median_t_match=float(np.median(TM)), p90_t_match=float(np.percentile(TM, 90)),
                 median_t_prep=float(np.median(TP)), p90_t_s=float(np.percentile(T, 90)))
     summ["fps"] = summ["n"] / max(summ["wall_s"], 1e-9)
+    if rows and "fft_err_m" in rows[0]:
+        FE = np.array([r["fft_err_m"] for r in rows])
+        summ.update(fft_ok_1m5=int(sum(r["fft_err_m"] < 1 and r["fft_err_deg"] < 5 for r in rows)), fft_median_err_m=float(np.median(FE)),
+                    fft_gross=int((FE > 5).sum()), median_t_ndt=float(np.median([r["t_ndt"] for r in rows])),
+                    p90_t_ndt=float(np.percentile([r["t_ndt"] for r in rows], 90)))
     summ["flat"] = int(sum(isinstance(r["margin"], float) and abs(r["margin"]) < 1e-6 for r in rows))
     summ["nonfinite"] = int(sum(any(isinstance(r[k], float) and not math.isfinite(r[k]) for k in ("err_m", "margin")) for r in rows))
     return summ
@@ -581,6 +654,13 @@ def batch(B: BatchIn):
     if any(not 1 <= t <= NCPU for t in sweep) or not 1 <= B.workers <= 32:
         raise HTTPException(400, f"threads must be 1..{NCPU}, workers 1..32")
     # threads only matter for CPU compute; GPU runs once with the first/explicit thread count
+    nd = B.ndt if B.ndt and B.ndt != "off" else None
+    if nd:
+        if nd not in ("best", "all"):
+            raise HTTPException(400, "ndt must be off | best | all")
+        info = ndt_info(rg.name)
+        if not info["available"]:
+            raise HTTPException(400, info["reason"])
     configs = [(v, d, t) for v in vs for d in ds for t in (sweep if d == "cpu" else [B.threads or DEF_THREADS])]
     if len(configs) > 24:
         raise HTTPException(400, f"too many configurations ({len(configs)} > 24)")
@@ -595,11 +675,12 @@ def batch(B: BatchIn):
     oc = outline_cov(rg.name)
     for v, d, nth in configs:
         rows = []
-        mk = lambda ts, pr=PriorIn(x=0, y=0), hm=False: LocIn(ts=ts, area=rg.name, prior=pr, coarse_res=B.coarse_res, variant=v, heatmap=hm, device=d, threads=nth)
+        mk = lambda ts, pr=PriorIn(x=0, y=0), hm=False, nd=None: LocIn(ts=ts, area=rg.name, prior=pr, coarse_res=B.coarse_res, variant=v, heatmap=hm, device=d, threads=nth,
+                                                                     ndt=nd, ndt_preset=B.ndt_preset)
         t_load = time.perf_counter()
         stages_for(mk(order[0]))  # load map layers on this device (not timed per scan)
         t_load = time.perf_counter() - t_load
-        run_loc(mk(order[0], priors[0]))  # warm-up (kernels / allocator), not counted
+        run_loc(mk(order[0], priors[0], nd=nd))  # warm-up (kernels / allocator), not counted
         t0 = time.perf_counter()
         # disk loading of upcoming scans runs in worker threads while the device localizes the current one
         pool = ThreadPoolExecutor(max_workers=B.workers)
@@ -616,10 +697,15 @@ def batch(B: BatchIn):
             gx, gy, gyaw = GT[ts]
             pr = priors[i]
             # per-scan cost = disk+BEV (t_prep, done in parallel worker threads) + matching (t_match)
-            r = run_loc(mk(ts, pr), q, bevs, t_prep)
-            rows.append(dict(i=i, ts=ts, split=SPLIT[ts], variant=v, device=d, threads=nth, prior=pr.model_dump(), gt=dict(x=gx, y=gy, yaw_deg=math.degrees(gyaw)),
-                             pose=r["pose"], err_m=r["err_m"], err_deg=r["err_deg"], ok=r["ok"], margin=r["margin"], t_s=r["t_s"],
-                             t_match=r["t_match"], t_prep=r["t_prep"], outline=round(oc.get(ts, 0.0), 4)))
+            r = run_loc(mk(ts, pr, nd=nd), q, bevs, t_prep)
+            row = dict(i=i, ts=ts, split=SPLIT[ts], variant=v, device=d, threads=nth, prior=pr.model_dump(), gt=dict(x=gx, y=gy, yaw_deg=math.degrees(gyaw)),
+                       pose=r["pose"], err_m=r["err_m"], err_deg=r["err_deg"], ok=r["ok"], margin=r["margin"], t_s=r["t_s"],
+                       t_match=r["t_match"], t_prep=r["t_prep"], outline=round(oc.get(ts, 0.0), 4))
+            if nd:  # final = NDT; keep the FFT-only result next to it
+                n_ = r["ndt"]
+                row.update(fft_pose=r["pose"], fft_err_m=r["err_m"], fft_err_deg=r["err_deg"], pose=n_["pose"], err_m=n_["err_m"],
+                           err_deg=n_["err_deg"], ok=n_["ok"], t_ndt=n_["t"], t_s=r["t_s"] + n_["t"])
+            rows.append(row)
         pool.shutdown(wait=False, cancel_futures=True)
         summ = dict(summarize(rows, t0), variant=v, device=d, threads=nth, workers=B.workers, t_load_layers=t_load,
                     outline_covered=int(sum(r["outline"] > 0.01 for r in rows)))
@@ -632,4 +718,4 @@ def batch(B: BatchIn):
 if __name__ == "__main__":
     for res in (0.25, 0.5, 1.0):
         layers(default_variant(), res)
-    uvicorn.run(app, host="127.0.0.1", port=A.port, log_level="warning")
+    uvicorn.run(app, host=A.host, port=A.port, log_level="warning")

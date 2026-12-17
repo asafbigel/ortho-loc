@@ -1,0 +1,36 @@
+id: C-0149
+text: 'Ortho-FFT init + ndt_multi refinement against ALS (val, all 1779 frames): <1m/5deg 44.5% -> 73.5%
+  (ndt1, 15 it/4000 pts) / 63.6% (fast: 5 it/1500 pts, ~23 ms single thread), <0.5m 12.9% -> 60.0%, median
+  1.10 -> 0.44 m; gross unchanged (21.9% -> 21.6%). NDT from prior alone: 0.2%. Top-5 by max NDT score:
+  val 76.5%/gross 18.3% but on train (969) gross rises 5.2% -> 10.5%, so selection by NDT score is unreliable
+  (cf. C-0035). NDT score AUC for err>2m = 0.93 on train and val; a train-calibrated threshold (q0.15)
+  keeps 86% of val and leaves 13.7% gross.'
+type: preliminary
+scope: ''
+algorithms:
+- ndt
+evidence:
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/ndt_val_allframes.json
+  sha256: 30c812f34d12789dc6df90a6875a8087aac2fa49170e13a3c6bc32a1c737b227
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/ndt_train_cal.json
+  sha256: c2e9fe05a2ed7d1280061f4ef5facf8d06f9def32ceb245ded600d06e91bbe4e
+- file: /home/asafb2/projects/research-lab/experiments/ortho_loc/results/ndt_val_fast.json
+  sha256: 588721dd9f6f912afbec7fd374706451ca9c3a2e79635807e47d4c125b340f42
+n_independent: null
+confidence: medium
+split_exposure: val
+supersedes: null
+created_by: copilot-1558718f
+created: '2026-12-16T11:28:42Z'
+reviewed_by: null
+history: []
+domains:
+- localization
+studies:
+- R3
+outcome: mixed
+conditions: Boreas Toronto val all 1779 frames, prior err <=20 m/15 deg, ALS train+val map, ndt_multi
+  NumPy 3/1.5 m voxels
+summary_he: 'עידון NDT מול ALS אחרי אתחול FFT מתצלום אוויר מעלה את <1 מ'' ב-val מ-44.5% ל-73.5% (ndt1)
+  ומבטל את הטיית התצלום, אבל לא מתקן כשלים גסים (כ-22%). NDT לבד מה-prior: 0.2%. בחירה ב-top5 לפי ציון
+  NDT הזיקה ב-train.'
