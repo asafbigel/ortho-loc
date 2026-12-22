@@ -47,7 +47,14 @@ const RES_ST=['map','coarse','cand','fine','score','ndt','gt'];
 
 // ---------- init ----------
 const LEARN_HE={'fine-tuned':'אומן (fine-tuned)','partial':'למידה חלקית','pretrained-frozen':'מקורי, קפוא','none':'בלי למידה'};
-const VDESC={seg:'UNet (ResNet34) שעבר fine-tuning על תוויות ALS של train. זה המודל של ה-pipeline.',
+const VDESC={oem:'OpenEarthMap SegFormer (מאומן מראש על 44 מדינות, בלי אימון על טורונטו/מינכן) במקום ה-UNet; אותן שכבות גאומטריות ואותה סריקה.',
+ oemsem3:'OEM בצד התצ"א + מודל LiDAR מאומן מראש בצד הסריקה. FFT רב-ערוצי משוקלל: פנוי | מבנה (גג מורחב 1.75 m מול קירות) | עץ (צמרת מול גזע).',
+ oemsem5:'כמו oemsem3 אבל הקרקע מפוצלת לכביש / מדרכה / צמחייה נמוכה.',
+ oemsem53:'היברידי: חיפוש coarse עם 5 ערוצים (כביש|מדרכה|צמחייה נמוכה|מבנה|עץ; פחות gross), עידון fine עם 3 ערוצים (פנוי|מבנה|עץ; דיוק). נבחר אחרי צפייה בתוצאות val.',
+ segsem3:'שכבות ה-UNet הקיים + סגמנטציית LiDAR בלבד (בידוד תרומת צד ה-LiDAR).',
+ als:'Oracle: שכבות מ-ALS (ללא שגיאת סגמנטציית תצ"א). לבידוד מקור השגיאה בלבד.',
+ alssem3:'Oracle: שכבות ALS + סגמנטציית LiDAR. מבודד את שגיאת סגמנטציית ה-LiDAR וה-matcher.',
+ seg:'UNet (ResNet34) שעבר fine-tuning על תוויות ALS של train. זה המודל של ה-pipeline.',
  vec:'בניינים מקובץ קווי המתאר של העיר; עצים מה-UNet המאומן (P_tall).',
  imagenet:'ResNet34 המקורי של torchvision (ImageNet), קפוא — בלי צעד אימון. תכונות layer1+2 → k-means (על train) → לכל אשכול שבר הבניינים מקווי המתאר. אין תוויות ALS.',
  noml:'בלי שום למידה: בניינים מקווי המתאר של העיר בלבד, בלי עצים.'};
@@ -81,9 +88,15 @@ function svOpen(kind){const p=svPoint();if(!p){toast('אין נקודה','info')
 function variant(){return $('variant').value||META.variant}
 function vlabel(v){return VAR?.variants?.[v]?.label||v}
 function vbadge(v){const l=VAR?.variants?.[v]?.learning||'?';return `<span class="lbadge ${l}">${LEARN_HE[l]||l}</span>`}
-function showVinfo(){const v=variant(),cov=VAR?.outline_coverage,usesOut=v!=='seg',low=usesOut&&cov&&cov.val<0.05;
+let SCAND=null;
+const CHC={free:'#9ca3af',high:'#ef4444',building:'#ff3b30',tree:'#3cc83c',road:'#5a78aa',sidewalk:'#ffd200',lowveg:'#aaff96'};
+function isSem(v){return (VAR?.variants?.[v||variant()]?.scan||'geo')!=='geo'}
+function lseg(){return isSem()?{lidar_model:$('lmodel').value,lidar_intensity:$('limode').value,lidar_source:$('lsrc').value}:{}}
+function lsegQ(){const o=lseg();return Object.keys(o).length?'&variant='+variant()+'&'+new URLSearchParams(o):''}
+function showVinfo(){const v=variant(),cov=VAR?.outline_coverage,usesOut=['vec','noml','imagenet'].includes(v),low=usesOut&&cov&&cov.val<0.05;
  const e=$('vinfo');e.className='vinfo'+(low?' warn':'');
- e.innerHTML=`<b>${vlabel(v)}</b>${vbadge(v)}<div class="muted">${VDESC[v]||''}</div>`+(low?`<div class="note">⚠ קובץ קווי המתאר של העיר מכסה רק ${(100*cov.train).toFixed(0)}% מפריימי train ו-${(100*cov.val).toFixed(0)}% מפריימי val. ${v==='noml'?'ב-val המפה ריקה ולכן הציון שטוח — התוצאה שם חסרת משמעות.':v==='vec'?'ב-val זה בפועל "עצים מה-UNet בלבד".':'תוויות האשכולות נלמדו מבנייני train בלבד.'}</div>`:'');
+ $('lsegrow').style.display=isSem(v)?'':'none';
+ e.innerHTML=`<b>${vlabel(v)}</b>${vbadge(v)}<div class="muted">${VDESC[v]||''}</div>`+(isSem(v)?`<div class="muted">ערוצים: ${(VAR.variants[v].channels||[]).join(' | ')} · משקלות coarse ${JSON.stringify(VAR.variants[v].weights?.[0])}</div>`:'')+(low?`<div class="note">⚠ קובץ קווי המתאר של העיר מכסה רק ${(100*cov.train).toFixed(0)}% מפריימי train ו-${(100*cov.val).toFixed(0)}% מפריימי val. ${v==='noml'?'ב-val המפה ריקה ולכן הציון שטוח — התוצאה שם חסרת משמעות.':v==='vec'?'ב-val זה בפועל "עצים מה-UNet בלבד".':'תוויות האשכולות נלמדו מבנייני train בלבד.'}</div>`:'');
  updTag()}
 function updTag(){$('dev').textContent=`${META.area} · ${devlabel(dev())}${dev()==='cpu'?' ×'+(thr()||META.resources?.default_threads):''} · ${variant()}`}
 function showProv(){const p=VAR?.provenance,el=$('prov');if(!p){el.innerHTML='<span class="muted">אין results/model_provenance.json — הריצו tools/verify_models.py</span>';return}
@@ -200,7 +213,8 @@ async function init(){setupTH();
  const vs=META.variants||[META.variant];
  $('variant').innerHTML=vs.map(v=>`<option value="${v}">${vlabel(v)}</option>`).join('');$('variant').value=vs.includes(META.variant)?META.variant:vs[0];
  $('bvars').insertAdjacentHTML('beforeend',vs.map(v=>`<label class="chk"><input type="checkbox" class="bv" value="${v}"${v===$('variant').value?' checked':''}> ${v}</label>`).join(''));
- $('variant').onchange=()=>{showVinfo();if(last){setStale(true);if($('auto').checked)runLoc()}liveScore()};
+ ['lmodel','limode','lsrc'].forEach(id=>$(id).onchange=()=>{if(lastTs&&SCAND)bevStage(lastTs,SCAND);if(last){setStale(true);if($('auto').checked)runLoc()}liveScore()});
+ $('variant').onchange=()=>{showVinfo();if(lastTs&&SCAND)bevStage(lastTs,SCAND);if(last){setStale(true);if($('auto').checked)runLoc()}liveScore()};
  showVinfo();showProv();
  $('svres').textContent=META.geo?.max_residual_m??'?';
  {const R=META.resources||{devices:[META.device],default_device:META.device,default_threads:1,cpu_count:1};
@@ -309,17 +323,18 @@ async function loadScan(ts,place){const seq=++loadSeq;const pm=$('ptsmode').valu
   `<span class="ltr" style="display:inline-block">ts ${ts}</span> · ${pm==='off'?'':d.n.toLocaleString()+'/'}${d.total.toLocaleString()} נק'${pm==='off'?' (לא מוצגות)':''}`;
  G.marks.clearLayers();L.circleMarker(ll(gt[0],gt[1]),{radius:7,color:'#16c60c',weight:3,fill:false,interactive:false}).addTo(G.marks)
   .bindTooltip('GT',{permanent:true,direction:'top',offset:[0,-6],className:'gtlab'});
- if(newScan){clearResults();bevStage(ts,d)}else setStage('bev','done');
+ if(newScan){clearResults();SCAND=d;bevStage(ts,d)}else setStage('bev','done');
  if(place){setPose(gt[0],gt[1],deg(gt[2]));const m=$('pinit').value;if(m==='gt')setPriorXY(gt[0],gt[1],deg(gt[2]));else if(m==='noise')noisyPrior();drawPrior(false);
   if(!map.getBounds().pad(-0.2).contains(ll(gt[0],gt[1]))||map.getZoom()<4)map.setView(ll(gt[0],gt[1]),Math.max(map.getZoom(),4.5))}else draw();
  return d}
 async function bevStage(ts,d){const res=+$('cres').value;
- try{const b=await J(`/api/bev/${ts}?res=${res}`);if(ts!==lastTs)return;
+ try{const b=await J(`/api/bev/${ts}?res=${res}${lsegQ()}`);if(ts!==lastTs)return;
   setStage('bev','done',`<div class="thumbs"><div class="thumb"><img src="${b.png}" title="BEV, מסגרת החיישן"><div class="ctr"></div></div><div class="kv">
   <span>גודל</span><span>${b.size_m} m @ ${b.res} m</span><span>נקודות</span><span>${d.total.toLocaleString()}</span>
-  <span>תאי free</span><span>${b.cells.free.toLocaleString()}</span><span>תאי high</span><span>${b.cells.high.toLocaleString()}</span>
-  <span>mark</span><span>${b.cells.mark?b.cells.mark:'לא בשימוש (משקל 0)'}</span></div></div>
-  <div class="hint">אפור = קרקע פנויה (free), אדום = מבנה גבוה (&gt;2 m). זה הקלט ל-FFT; במפה הסריקה מוצגת כנקודות סביב הסמן הסגול.</div>`,`${b.res} m`)}
+  ${b.channels?b.channels.map(k=>`<span><i style="display:inline-block;width:10px;height:10px;background:${b.colors[k]}"></i> ${k}</span><span>${b.cells[k].toLocaleString()} תאים</span>`).join('')+`<span>LiDAR seg</span><span>${b.lidar.model} · ${b.lidar.imode==='zero'?'XYZ בלבד':'עם intensity'}</span>`:
+  `<span>תאי free</span><span>${b.cells.free.toLocaleString()}</span><span>תאי high</span><span>${b.cells.high.toLocaleString()}</span>
+  <span>mark</span><span>${b.cells.mark?b.cells.mark:'לא בשימוש (משקל 0)'}</span>`}</div></div>
+  <div class="hint">${b.channels?'BEV סמנטי: ערוץ לכל מחלקה (מסגמנטציית LiDAR מאומנת מראש, משוקלל בוודאות הסיווג; רכבים/אנשים הוסרו).':'אפור = קרקע פנויה (free), אדום = מבנה גבוה (&gt;2 m).'} זה הקלט ל-FFT; במפה הסריקה מוצגת כנקודות סביב הסמן הסגול.</div>`,`${b.res} m`)}
  catch(e){setStage('bev','err',`<span class="bad">${e.message}</span>`)}}
 
 // ---------- prior (hypothesis) ----------
@@ -351,21 +366,21 @@ function draw(){const c=$('scan'),w=c.clientWidth,h=c.clientHeight;c.width=w;c.h
  g.strokeStyle='rgba(160,32,240,.5)';g.beginPath();g.arc(o.x,o.y,40*z,0,7);g.stroke()}
 let scoreBusy=false,scorePend=false;
 async function liveScore(){if(!lastTs)return;if(STATIC){const [x,y]=xy(pose.getLatLng());const m=Math.hypot(x-gt[0],y-gt[1]),d=Math.abs(wrap(pose.yaw-deg(gt[2])));$('minfo').textContent=`מיקום ידני מול GT: ${f(m)} m · ${f(d,1)}° (ללא ציון התאמה חי)`;return}if(scoreBusy){scorePend=true;return}scoreBusy=true;const [x,y]=xy(pose.getLatLng()),yaw=pose.yaw,ts=lastTs;
- try{const d=await J('/api/score',{ts,x,y,yaw_deg:yaw,variant:variant(),device:dev(),threads:thr()});if(ts===lastTs)showScore(d,x,y,yaw)}catch(e){$('minfo').innerHTML=`<span class="bad">${e.message}</span>`}
+ try{const d=await J('/api/score',{ts,x,y,yaw_deg:yaw,variant:variant(),device:dev(),threads:thr(),...lseg()});if(ts===lastTs)showScore(d,x,y,yaw)}catch(e){$('minfo').innerHTML=`<span class="bad">${e.message}</span>`}
  finally{scoreBusy=false;if(scorePend){scorePend=false;liveScore()}}}
-function showScore(d,x,y,yaw){const ref=last?.score,pc=d.per_channel,mx=Math.max(Math.abs(pc.free),Math.abs(pc.high),1);
+function showScore(d,x,y,yaw){const ref=last?.score,pc=d.per_channel,mx=Math.max(...Object.values(pc).map(Math.abs),1);
  const bar=(v,c)=>`<div class="bar"><span style="width:${Math.min(100,Math.abs(v)/mx*100)}%;background:${c}"></span></div>`;
  const ok=isOk(d.err_m,d.err_deg);
  $('minfo').innerHTML=`<div class="kv"><span>מיקום</span><span>x ${f(x)} · y ${f(y)} · yaw ${f(wrap(yaw),1)}°</span>
  <span>ציון fine</span><span><b>${f(d.score,1)}</b>${ref!=null?` <small class="muted">(ההערכה: ${f(last.candidates[0]?.score,1)})</small>`:''}</span>
- <span>free</span><span>${f(pc.free,0)}</span></div>${bar(pc.free,'#9ca3af')}<div class="kv"><span>high</span><span>${f(pc.high,0)}</span></div>${bar(pc.high,'#ef4444')}
+ </div>${(d.channels||['free','high']).filter(k=>k!=='mark').map(k=>`<div class="kv"><span>${k}</span><span>${f(pc[k],0)}</span></div>${bar(pc[k],CHC[k]||'#888')}`).join('')}
  <div>מול GT: <span class="badge ${ok?'ok':d.err_m<2*TH.m?'mid':'bad'}">${f(d.err_m)} m · ${f(d.err_deg,1)}°</span></div>`}
 
 // ---------- localize ----------
 async function runLoc(o={}){if(!lastTs){toast('אין סריקה נבחרת','info');return}clearTimeout(autoT);
  const pr=o.prior||priorObj();if(!isFinite(pr.x)||!isFinite(pr.y)){toast('מרכז ההשערה לא תקין');return}
  const seq=++runSeq,ts=lastTs;RES_ST.forEach(s=>setStage(s,'run'));busy('loc',ndtOn()?'מריץ localize + NDT…':'מריץ localize…');const t0=performance.now();
- try{const d=await J('/api/localize',{ts,variant:variant(),device:dev(),threads:thr(),prior:pr,coarse_res:+$('cres').value,fine:$('fine').checked,k:Math.max(1,+$('kc').value||5),...(ndtOn()?{ndt:$('ndt').value,ndt_preset:$('ndtp').value}:{})});
+ try{const d=await J('/api/localize',{ts,variant:variant(),device:dev(),threads:thr(),...lseg(),prior:pr,coarse_res:+$('cres').value,fine:$('fine').checked,k:Math.max(1,+$('kc').value||5),...(ndtOn()?{ndt:$('ndt').value,ndt_preset:$('ndtp').value}:{})});
   if(seq!==runSeq||ts!==lastTs)return;d.rtt=performance.now()-t0;d.kind=o.kind||'loc';d.ts=ts;last=d;setStale(false);
   if(d.snapped){
    d.requestedPrior={...pr};clearComputed();const q=d.prior;
@@ -390,7 +405,7 @@ function show(d,movePose){
  const g=d.grid,pr=d.prior;
  if(d.map_crop){const half=pr.radius+40,bx=(1-pr.radius/half)*50;
   setStage('map','done',`<div class="thumbs"><div class="thumb"><img src="${d.map_crop.png}"><div class="box" style="inset:${bx}%"></div><div class="ctr" style="background:#60a5fa"></div></div><div class="kv">
-  <span>מרכז</span><span>${f(pr.x,1)}, ${f(pr.y,1)} (ההשערה)</span><span>חלון</span><span>${f(2*half,0)}×${f(2*half,0)} m @ ${d.map_crop.res} m</span><span>מודל</span><span>${d.variant}</span><span>ערוצים</span><span>free (אפור), high (אדום)</span></div></div>
+  <span>מרכז</span><span>${f(pr.x,1)}, ${f(pr.y,1)} (ההשערה)</span><span>חלון</span><span>${f(2*half,0)}×${f(2*half,0)} m @ ${d.map_crop.res} m</span><span>מודל</span><span>${d.variant}</span><span>ערוצים</span><span>${d.channels&&d.channels[0]!=='free'||d.channels?.length===3&&d.channels[1]==='building'?d.channels.join(' | '):'free (אפור), high (אדום)'}</span></div></div>
   <div class="hint">החלון משכבות המפה של המודל <b>${vlabel(d.variant)}</b> (הוכנו offline). הריבוע המקווקו = אזור החיפוש (רדיוס ${pr.radius} m); השוליים = רדיוס הסריקה (40 m). הצגה במפה: לחצו על "2 שכבות מפה" בסרגל העליון.</div>`,`${d.map_crop.res} m`)}
  if(g){const cells=g.nx*g.ny*g.nyaw;
   setStage('coarse','done',`<div class="kv"><span>גריד</span><span>${g.nx}×${g.ny} תאים @ ${g.res} m × ${g.nyaw} yaw (צעד ${g.yaw_step}°)</span>
@@ -426,7 +441,7 @@ async function randomTrial(){if(!list.length)return;cur=Math.floor(Math.random()
 async function runBatch(){const ev=$('bevery').checked&&!$('bfix').checked;G.batch.clearLayers();$('bjson').disabled=true;$('brun').disabled=true;
  const n=ev?list.length:+$('bn').value,nv=selVariants().length*selDevs().reduce((a,d)=>a+(d==='cpu'?(selThr()||[1]).length:1),0),t0=performance.now();$('bcmp').innerHTML='';const tick=setInterval(()=>{$('bsum').innerHTML=`<span class="muted">רץ… ${((performance.now()-t0)/1000).toFixed(0)} שנ' (${n.toLocaleString()} ניסויים × ${nv} מודלים, הגדרות${selDevs().includes('cpu')?' · CPU איטי פי ~10':''})</span>`},500);
  busy('batch',`אצווה: ${n} ניסויים${!$('bndt').disabled&&$('bndt').value!=='off'?' + NDT':''}…`);
- try{const d=await J('/api/batch',{split:$('pool').value,queries_only:$('qonly').checked,n:+$('bn').value,every:ev,seed:+$('bseed').value,ts:$('bfix').checked?lastTs:null,pos_err:+$('nerr').value,radius:+$('prad').value,yaw_err:+$('nyaw').value,yaw_range:+$('pyr').value,coarse_res:+$('cres').value,variants:selVariants(),devices:selDevs(),threads:thr(),threads_sweep:selThr(),workers:Math.max(1,+$('bwork').value||6),ndt:$('bndt').disabled?'off':$('bndt').value,ndt_preset:$('ndtp').value});
+ try{const d=await J('/api/batch',{split:$('pool').value,queries_only:$('qonly').checked,n:+$('bn').value,every:ev,seed:+$('bseed').value,ts:$('bfix').checked?lastTs:null,pos_err:+$('nerr').value,radius:+$('prad').value,yaw_err:+$('nyaw').value,yaw_range:+$('pyr').value,coarse_res:+$('cres').value,variants:selVariants(),devices:selDevs(),threads:thr(),threads_sweep:selThr(),workers:Math.max(1,+$('bwork').value||6),ndt:$('bndt').disabled?'off':$('bndt').value,ndt_preset:$('ndtp').value,...(selVariants().some(isSem)?{lidar_model:$('lmodel').value,lidar_intensity:$('limode').value,lidar_source:$('lsrc').value}:{})});
   batchData=d;showCmp(d);showRun(0)}
  catch(e){$('bsum').innerHTML=`<span class="bad">${e.message}</span>`;toast(e.message)}
  finally{clearInterval(tick);busy('batch');$('brun').disabled=false}}

@@ -31,7 +31,7 @@ from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ortholoc import bev as bevmod, match, ndt, scans, tum  # noqa: E402
+from ortholoc import bev as bevmod, match, ndt, scans, semantic as sem, tum  # noqa: E402
 from ortholoc.frames import PREP  # noqa: E402
 
 ap = argparse.ArgumentParser()
@@ -171,10 +171,76 @@ VARIANT_ORDER = ("seg", "vec", "imagenet", "noml")
 VARIANT_LABEL = {"seg": "UNet אחרי fine-tuning", "vec": "קווי מתאר עירוניים + עצים מה-UNet",
                  "imagenet": "ResNet34 מקורי (ImageNet) בלי אימון", "noml": "בלי למידה: קווי מתאר עירוניים בלבד"}
 VARIANT_LEARN = {"seg": "fine-tuned", "vec": "partial", "imagenet": "pretrained-frozen", "noml": "none"}
+VARIANT_LABEL.update({k: v["label"] for k, v in sem.VARIANTS.items()})
+VARIANT_LEARN.update({k: v["learning"] for k, v in sem.VARIANTS.items()})
+
+# ---------- LiDAR semantic segmentation (semantic variants, ortholoc.semantic) ----------
+# Per-point group probabilities come from the offline cache (tools/cache_lidar_seg.py, same frames as the
+# comparison) or are computed online with a pretrained model (needs the .venv-sem model code; GPU).
+LIDAR_MODELS = ("losc_kitti", "wi_nusc", "wi_kitti")
+_SEGM = {}
+CH_COLOR = {"free": (150, 150, 150), "high": (48, 59, 255), "mark": (255, 229, 0), "building": (48, 59, 255),
+            "tree": (60, 200, 60), "road": (170, 120, 90), "sidewalk": (0, 210, 255), "lowveg": (150, 255, 170)}  # BGR
+
+
+def lidar_imode(area, imode):
+    """auto -> native intensity where the scans have it (Toronto), XYZ-only otherwise (Munich has no intensity)."""
+    if imode in ("native", "zero"):
+        return imode
+    return "zero" if R(area).kind == "tum" else "native"
+
+
+def lidar_probs(area, ts, q, model, imode, source="auto"):
+    """-> (keep, probs uint8, ground_z, info dict with t_seg/how)."""
+    if model not in LIDAR_MODELS:
+        raise HTTPException(400, f"lidar_model must be one of {LIDAR_MODELS}")
+    if source not in ("auto", "cache", "online"):
+        raise HTTPException(400, "lidar_source must be auto | cache | online")
+    im = lidar_imode(area, imode)
+    d = R(area).DATA / "lidar_seg" / f"{model}__{im}"
+    f = d / f"{ts}.npz"
+    if source != "online" and f.exists():
+        z = np.load(f)
+        tj = d / "timing.json"
+        tr = json.loads(tj.read_text()) if tj.exists() else {}
+        row = next((r for r in tr.get("rows", []) if r["ts"] == ts), None)
+        t = (row["t_ground"] + row["t_prep"] + row["t_net"]) if row else tr.get("t_total_median")
+        return z["keep"], z["p"], float(z["ground_z"]), dict(how="cache", model=model, imode=im, t_seg=t)
+    if source == "cache":
+        raise HTTPException(404, f"no cached LiDAR segmentation for {ts} ({model}__{im}); use lidar_source=online")
+    try:
+        from ortholoc import lidar_models as lm
+        with LOCK:
+            if model not in _SEGM:
+                _SEGM[model] = lm.LidarSeg(model, device="cuda")
+            keep, P, g, t = lm.segment_frame(_SEGM[model], q["points"], im)
+    except HTTPException:
+        raise
+    except Exception as e:  # model code / weights / GPU not available in this environment
+        raise HTTPException(503, f"online LiDAR segmentation unavailable ({type(e).__name__}: {e}); cached frames only")
+    return keep, P, g, dict(how="online", model=model, imode=im, t_seg=t["t_ground"] + t["t_prep"] + t["t_net"], **t)
+
+
+def scan_bevs(area, ts, q, variant, need, model="losc_kitti", imode="auto", source="auto"):
+    """{res: scan BEV} for a map variant (+ '_seg' info for semantic variants)."""
+    if sem.scan_kind(variant) == "geo":
+        return {res: bevmod.scan_bev(q["points"], res=res, mark=mk) for res, mk in need.items()}
+    keep, P, _, info = lidar_probs(area, ts, q, model, imode, source)
+    pk = q["points"][keep]
+    g = bevmod.ground_height(q["points"][:, :3])[keep]  # as tools/eval_semantic.py
+    out = {res: sem.scan_bev_sem(pk, P, sem.scan_kind(sem.resolve(variant, res)), res=res, ground=g) for res in need}
+    out["_seg"] = info
+    return out
+
+
+def channel_names(variant, res=0.5):
+    k = sem.scan_kind(sem.resolve(variant, res))
+    return ("free", "high", "mark") if k == "geo" else sem.SETS[k]
 
 
 def available_variants(area=None):
     have = {f.name[len("layers_"):-len("_0p5.npy")] for f in R(area).DATA.glob("layers_*_0p5.npy")} - {"valid"}
+    have |= {v for v, d in sem.VARIANTS.items() if "parts" in d and set(d["parts"]) <= have}
     return [v for v in VARIANT_ORDER if v in have] + sorted(have - set(VARIANT_ORDER))
 
 
@@ -208,7 +274,9 @@ def variant_info(area=None):
     prov = json.loads(pv.read_text()) if pv.exists() else None
     out = {}
     for v in available_variants(area):
-        d = dict(name=v, label=VARIANT_LABEL.get(v, v), learning=VARIANT_LEARN.get(v, "?"), meta=vm.get(v))
+        d = dict(name=v, label=VARIANT_LABEL.get(v, v), learning=VARIANT_LEARN.get(v, "?"), meta=vm.get(v),
+                 scan=sem.scan_kind(v), channels=list(channel_names(v)), channels_fine=list(channel_names(v, 0.25)),
+                 weights=sem.weights(v), parts=sem.parts(v))
         if v == "seg" and prov:
             d["model"] = dict(path=prov["finetuned"]["path"], sha256=prov["finetuned"]["sha256"], mtime=prov["finetuned"]["mtime"],
                               val_iou=prov["finetuned"]["report"]["val"]["iou_ground_low_bld_tall"])
@@ -217,7 +285,10 @@ def variant_info(area=None):
         out[v] = d
     oc = outline_cov(area)
     cov = {sp: round(float(np.mean([oc[t] > 0.01 for t in GT if SPLIT[t] == sp])), 3) for sp in ("train", "val")} if oc.get("_ok") else None
-    return dict(variants=out, provenance=prov, outline_coverage=cov, area=rg.name, zero_shot=rg.info.get("zero_shot", False))
+    segc = {p.name: json.loads((p / "timing.json").read_text()).get("t_total_median") for p in (DATA / "lidar_seg").glob("*__*")
+            if (p / "timing.json").exists()} if (DATA / "lidar_seg").exists() else {}
+    return dict(variants=out, provenance=prov, outline_coverage=cov, area=rg.name, zero_shot=rg.info.get("zero_shot", False),
+                lidar=dict(models=list(LIDAR_MODELS), default_imode=lidar_imode(rg.name, "auto"), cached=segc))
 
 
 _LC = {}
@@ -232,15 +303,16 @@ def layers(variant, res, device=None, area=None):
         raise HTTPException(400, f"unknown variant {variant!r} for area {a}; available: {available_variants(a)}")
     if d not in DEVICES:
         raise HTTPException(400, f"device {d!r} not available; available: {DEVICES}")
+    base, keep = sem.resolve(variant, res), set(sem.parts(variant))
     with _LL:
-        if (a, variant, res, d) not in _LC:
-            stale = [k for k in _LC if k[0] == a and k[3] == d and k[1] != variant]
+        if (a, base, res, d) not in _LC:
+            stale = [k for k in _LC if k[0] == a and k[3] == d and k[1] not in keep]
             for k in stale:
                 del _LC[k]
             if stale and d == "cuda":
                 torch.cuda.empty_cache()
-            _LC[(a, variant, res, d)] = match.MapLayers.load(variant, res, d, area=a)
-        return _LC[(a, variant, res, d)]
+            _LC[(a, base, res, d)] = match.MapLayers.load(base, res, d, area=a)
+        return _LC[(a, base, res, d)]
 
 
 def check(ts, area=None):
@@ -255,8 +327,10 @@ def query(ts, area):
 
 
 @lru_cache(maxsize=64)
-def bev_cached(ts, res, area):
-    return bevmod.scan_bev(query(ts, area)["points"], res=res, mark=FINE_W[2] != 0)
+def bev_cached(ts, res, area, variant=None, model="losc_kitti", imode="auto", source="auto"):
+    if variant is None or sem.scan_kind(variant) == "geo":
+        return bevmod.scan_bev(query(ts, area)["points"], res=res, mark=FINE_W[2] != 0)
+    return scan_bevs(area, ts, query(ts, area), variant, {res: False}, model, imode, source)[res]
 
 
 @lru_cache(maxsize=8)
@@ -388,6 +462,9 @@ class LocIn(BaseModel):
     threads: int | None = None  # torch intra-op CPU threads (default: all cores)
     ndt: str | None = None  # None/off | best (NDT from the best FFT candidate) | all (from all k candidates, max NDT score)
     ndt_preset: str = "default"  # fast | default
+    lidar_model: str = "losc_kitti"  # semantic variants: LiDAR segmenter (losc_kitti | wi_nusc | wi_kitti)
+    lidar_intensity: str = "auto"  # auto | native | zero (XYZ-only)
+    lidar_source: str = "auto"  # auto (cache, else online) | cache | online
 
 
 def make_prior(p: PriorIn):
@@ -413,6 +490,16 @@ def heat_png(V, x0, y1, res):
                 bounds=[x0 - res / 2, y1 - (h - 0.5) * res, x0 + (w - 0.5) * res, y1 + res / 2], vmin=float(lo), vmax=float(hi))
 
 
+def sem_png(B, names):
+    """(C,n,n) channel values in [0,1] -> PNG data URL, one colour per channel (CH_COLOR), drawn in order."""
+    img = np.full(B.shape[1:] + (3,), 24, np.float32)
+    for c, nm in enumerate(names):
+        a = np.clip(B[c], 0, 1)[..., None]
+        img = img * (1 - a) + a * np.array(CH_COLOR.get(nm, (255, 255, 255)), np.float32)
+    ok, buf = cv2.imencode(".png", np.clip(img, 0, 255).astype(np.uint8))
+    return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode()
+
+
 def rgb_png(free, high, mark=None):
     """Channels in [0,1] -> PNG data URL (dark background, free=grey, high=red, mark=cyan)."""
     h, w = free.shape
@@ -431,21 +518,35 @@ def norm01(a):
 
 
 @app.get("/api/bev/{ts}")
-def bev_preview(ts: str, res: float = 0.5, area: str | None = None):
-    """Stage 1: the scan BEV exactly as the matcher sees it (sensor frame, north = +y of the sensor)."""
+def bev_preview(ts: str, res: float = 0.5, area: str | None = None, variant: str | None = None, lidar_model: str = "losc_kitti",
+                lidar_intensity: str = "auto", lidar_source: str = "auto"):
+    """Stage 1: the scan BEV exactly as the matcher sees it (sensor frame, north = +y of the sensor).
+    Semantic variants: one channel per class from the LiDAR segmenter."""
     if res not in (0.25, 0.5, 1.0):
         raise HTTPException(400, "res must be 0.25, 0.5 or 1.0")
-    B = bev_cached(ts, res, R(area).name)
-    return dict(png=rgb_png(B[0], B[1], B[2] if B[2].any() else None), res=res, size_m=B.shape[-1] * res,
-                cells=dict(free=int(B[0].sum()), high=int(B[1].sum()), mark=int(B[2].sum())))
+    a = R(area).name
+    if variant is None or sem.scan_kind(variant) == "geo":
+        B = bev_cached(ts, res, a)
+        return dict(png=rgb_png(B[0], B[1], B[2] if B[2].any() else None), res=res, size_m=B.shape[-1] * res,
+                    cells=dict(free=int(B[0].sum()), high=int(B[1].sum()), mark=int(B[2].sum())))
+    B = bev_cached(ts, res, a, variant, lidar_model, lidar_intensity, lidar_source)
+    nm = channel_names(variant, res)
+    return dict(png=sem_png(B, nm), res=res, size_m=B.shape[-1] * res, channels=list(nm),
+                colors={k: "#%02x%02x%02x" % CH_COLOR[k][::-1] for k in nm}, cells={k: int((B[i] > 0.05).sum()) for i, k in enumerate(nm)},
+                lidar=dict(model=lidar_model, imode=lidar_imode(a, lidar_intensity)))
 
 
-def map_crop_png(m, x, y, half):
-    """Stage 2: the map-layer window the FFT correlates against (free/high log-likelihood, robust-normalised)."""
+def map_crop_png(m, x, y, half, variant=None):
+    """Stage 2: the map-layer window the FFT correlates against (free/high log-likelihood, robust-normalised;
+    semantic variants: per-class probability exp(L) - eps)."""
     Mw, wx0, wy1 = m.window(x, y, half)
     M = Mw.float().cpu().numpy()
     n = M.shape[-1]
-    return dict(png=rgb_png(norm01(M[0]), norm01(M[1])), bounds=[wx0, wy1 - n * m.res, wx0 + n * m.res, wy1], res=m.res)
+    if variant is not None and sem.scan_kind(variant) != "geo":
+        png = sem_png(np.exp(M) - sem.EPS, channel_names(variant, m.res))
+    else:
+        png = rgb_png(norm01(M[0]), norm01(M[1]))
+    return dict(png=png, bounds=[wx0, wy1 - n * m.res, wx0 + n * m.res, wy1], res=m.res)
 
 
 def default_variant(area=None):
@@ -455,9 +556,10 @@ def default_variant(area=None):
 
 def stages_for(L: LocIn):
     v = L.variant or default_variant(L.area)
-    st = [(layers(v, L.coarse_res, L.device, L.area), L.coarse_yaw_step, COARSE_W)]
+    cw, fw = sem.weights(v)
+    st = [(layers(v, L.coarse_res, L.device, L.area), L.coarse_yaw_step, cw)]
     if L.fine:
-        st.append((layers(v, 0.25, L.device, L.area), 0.5, FINE_W))
+        st.append((layers(v, 0.25, L.device, L.area), 0.5, fw))
     return st
 
 
@@ -466,8 +568,15 @@ def prep(ts, L: LocIn):
     need = match.need_bevs(stages_for(L))  # (may load map layers: not part of the per-scan time)
     t = time.perf_counter()
     q = R(L.area).load(ts)
-    bevs = {res: bevmod.scan_bev(q["points"], res=res, mark=mk) for res, mk in need.items()}
-    return q, bevs, time.perf_counter() - t
+    v = L.variant or default_variant(L.area)
+    bevs = scan_bevs(R(L.area).name, ts, q, v, need, L.lidar_model, L.lidar_intensity, L.lidar_source)
+    seg = bevs.pop("_seg", None)
+    t_prep = time.perf_counter() - t
+    if seg:  # cached segmentation: count its recorded time; online: already inside t_prep
+        q = dict(q, seg=seg)
+        if seg["how"] == "cache" and seg.get("t_seg"):
+            t_prep += seg["t_seg"]
+    return q, bevs, t_prep
 
 
 def run_loc(L: LocIn, q=None, bevs=None, t_prep=None):
@@ -490,7 +599,7 @@ def run_loc(L: LocIn, q=None, bevs=None, t_prep=None):
     coarse_pk = {round(p[3], 6): p for p in match.peaks(c0, k=L.k)} if L.heatmap else {}
     out = dict(variant=L.variant or default_variant(L.area), area=R(L.area).name, pose=dict(x=x, y=y, yaw_deg=math.degrees(yaw)), score=r["score"], margin=r["margin"], err_m=e, err_deg=ey,
                ok=bool(e < 1 and ey < 5), t_s=dt + (t_prep or 0.0), t_match=dt, t_prep=t_prep, device=dev, threads=nth,
-               n_points=int(len(q["points"])), times=r["times"],
+               n_points=int(len(q["points"])), times=r["times"], lidar_seg=q.get("seg"), channels=list(channel_names(L.variant or default_variant(L.area))),
                candidates=[dict(x=c[0], y=c[1], yaw_deg=math.degrees(c[2]), score=c[3], coarse_score=c[4],
                                 err_m=errors(L.ts, c[0], c[1], c[2], L.area)[0], err_deg=errors(L.ts, c[0], c[1], c[2], L.area)[1],
                                 coarse=(lambda p: p and dict(x=p[0], y=p[1], yaw_deg=math.degrees(p[2])))(coarse_pk.get(round(c[4], 6))))
@@ -503,7 +612,7 @@ def run_loc(L: LocIn, q=None, bevs=None, t_prep=None):
                            yaw_step=L.coarse_yaw_step, cx=c0["x0"] + (Vv.shape[2] - 1) * c0["res"] / 2,
                            cy=c0["y1"] - (Vv.shape[1] - 1) * c0["res"] / 2, n_points=c0["n_points"],
                            fine=L.fine, fine_res=0.25 if L.fine else None)
-        out["map_crop"] = map_crop_png(stages_for(L)[0][0], L.prior.x, L.prior.y, L.prior.radius + bevmod.R_MAX)
+        out["map_crop"] = map_crop_png(stages_for(L)[0][0], L.prior.x, L.prior.y, L.prior.radius + bevmod.R_MAX, L.variant or default_variant(L.area))
         out["heat"] = heat_png(c0["volume"], c0["x0"], c0["y1"], c0["res"])
         # yaw profile at the coarse cell nearest the estimate
         ci = int(round((x - c0["x0"]) / c0["res"])); ri = int(round((c0["y1"] - y) / c0["res"]))
@@ -555,6 +664,9 @@ class ScoreIn(BaseModel):
     res: float = 0.25
     device: str | None = None
     threads: int | None = None
+    lidar_model: str = "losc_kitti"
+    lidar_intensity: str = "auto"
+    lidar_source: str = "auto"
 
 
 @app.post("/api/score")
@@ -562,7 +674,7 @@ def score(S: ScoreIn):
     """Score of one pose with the fine-stage weights (same normalisation as search), per channel."""
     v = S.variant or default_variant(S.area)
     m = layers(v, S.res, S.device, S.area)
-    B0 = bev_cached(S.ts, S.res, R(S.area).name)
+    B0 = bev_cached(S.ts, S.res, R(S.area).name, v if sem.scan_kind(v) != "geo" else None, S.lidar_model, S.lidar_intensity, S.lidar_source)
     with LOCK:
         dev, nth = use(S.device, S.threads)
         t = time.perf_counter()
@@ -574,9 +686,10 @@ def score(S: ScoreIn):
         Mw = Mw[:, :n, :n]
         per = (Br * Mw).flatten(1).sum(1).cpu().numpy()
         dt = time.perf_counter() - t
-    w = np.array(FINE_W)
+    w = np.array(sem.weights(sem.resolve(v, S.res))[1])
     e, ey = errors(S.ts, S.x, S.y, math.radians(S.yaw_deg), S.area)
-    return dict(score=float((per * w).sum()), per_channel=dict(free=float(per[0]), high=float(per[1]), mark=float(per[2])),
+    nm = channel_names(v, S.res)
+    return dict(score=float((per * w).sum()), per_channel={k: float(per[i]) for i, k in enumerate(nm)}, channels=list(nm),
                 err_m=e, err_deg=ey, t_s=dt, device=dev, threads=nth)
 
 
@@ -602,6 +715,9 @@ class BatchIn(BaseModel):
     workers: int = 6  # disk+BEV prefetch threads (overlap with matching)
     ndt: str | None = None  # off | best | all: final pose = NDT; FFT-only errors kept in fft_err_m/fft_err_deg
     ndt_preset: str = "default"
+    lidar_model: str = "losc_kitti"
+    lidar_intensity: str = "auto"
+    lidar_source: str = "auto"
 
 
 def _fin(v):
@@ -622,6 +738,9 @@ def summarize(rows, t0):
                 wall_s=time.perf_counter() - t0, median_t_match=float(np.median(TM)), p90_t_match=float(np.percentile(TM, 90)),
                 median_t_prep=float(np.median(TP)), p90_t_s=float(np.percentile(T, 90)))
     summ["fps"] = summ["n"] / max(summ["wall_s"], 1e-9)
+    TS = [r["t_seg"] for r in rows if r.get("t_seg") is not None]
+    if TS:
+        summ["median_t_seg"] = float(np.median(TS))
     if rows and "fft_err_m" in rows[0]:
         FE = np.array([r["fft_err_m"] for r in rows])
         summ.update(fft_ok_1m5=int(sum(r["fft_err_m"] < 1 and r["fft_err_deg"] < 5 for r in rows)), fft_median_err_m=float(np.median(FE)),
@@ -676,7 +795,8 @@ def batch(B: BatchIn):
     for v, d, nth in configs:
         rows = []
         mk = lambda ts, pr=PriorIn(x=0, y=0), hm=False, nd=None: LocIn(ts=ts, area=rg.name, prior=pr, coarse_res=B.coarse_res, variant=v, heatmap=hm, device=d, threads=nth,
-                                                                     ndt=nd, ndt_preset=B.ndt_preset)
+                                                                     ndt=nd, ndt_preset=B.ndt_preset, lidar_model=B.lidar_model,
+                                                                     lidar_intensity=B.lidar_intensity, lidar_source=B.lidar_source)
         t_load = time.perf_counter()
         stages_for(mk(order[0]))  # load map layers on this device (not timed per scan)
         t_load = time.perf_counter() - t_load
@@ -700,7 +820,8 @@ def batch(B: BatchIn):
             r = run_loc(mk(ts, pr, nd=nd), q, bevs, t_prep)
             row = dict(i=i, ts=ts, split=SPLIT[ts], variant=v, device=d, threads=nth, prior=pr.model_dump(), gt=dict(x=gx, y=gy, yaw_deg=math.degrees(gyaw)),
                        pose=r["pose"], err_m=r["err_m"], err_deg=r["err_deg"], ok=r["ok"], margin=r["margin"], t_s=r["t_s"],
-                       t_match=r["t_match"], t_prep=r["t_prep"], outline=round(oc.get(ts, 0.0), 4))
+                       t_match=r["t_match"], t_prep=r["t_prep"], outline=round(oc.get(ts, 0.0), 4),
+                       t_seg=(r.get("lidar_seg") or {}).get("t_seg"))
             if nd:  # final = NDT; keep the FFT-only result next to it
                 n_ = r["ndt"]
                 row.update(fft_pose=r["pose"], fft_err_m=r["err_m"], fft_err_deg=r["err_deg"], pose=n_["pose"], err_m=n_["err_m"],

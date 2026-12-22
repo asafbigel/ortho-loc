@@ -58,6 +58,10 @@
 <section class="card" id="c-run"><h2><i>3</i>הרצה</h2><div class="cb">
  <label>מודל / שכבות מפה <select id="variant" class="grow"></select></label>
  <div id="vinfo" class="vinfo"></div>
+ <div class="row" id="lsegrow" style="display:none" title="מודל סגמנטציה לסריקת ה-LiDAR (מאומן מראש, בלי אימון מקומי)">
+  <label>LiDAR seg <select id="lmodel"><option value="losc_kitti">LOSC (KITTI)</option><option value="wi_nusc">WaffleIron (nuScenes)</option><option value="wi_kitti">WaffleIron (KITTI)</option></select></label>
+  <label>intensity <select id="limode"><option value="auto">אוטומטי</option><option value="native">מקורי</option><option value="zero">XYZ בלבד</option></select></label>
+  <label>מקור <select id="lsrc"><option value="auto">cache → online</option><option value="cache">cache בלבד</option><option value="online">online (GPU)</option></select></label></div>
  <details id="provd"><summary>🔒 אימות: המודל המקורי לא השתנה</summary><div id="prov"></div></details>
  <div class="row resrow"><label>משאבים <select id="rdev"></select></label><label title="torch intra-op threads (משפיע בעיקר על CPU)">threads <input id="thr" type="number" min="1" style="width:56px"></label></div>
  <div id="rinfo" class="hint"></div>
