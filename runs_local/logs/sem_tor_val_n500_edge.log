@@ -1,0 +1,9 @@
+500 frames; 9 configs: ['6_edge_seg[losc_kitti__zero]', '6_edge_oem[losc_kitti__zero]', '6_edge_als[losc_kitti__zero]', '6_edge_seg[wi_nusc__zero]', '6_edge_oem[wi_nusc__zero]', '6_edge_als[wi_nusc__zero]', '6_edge_seg[losc_kitti__native]', '6_edge_oem[losc_kitti__native]', '6_edge_als[losc_kitti__native]']
+maps loaded
+0 500 8s
+50 500 50s
+100 500 168s
+150 500 224s
+200 500 272s
+250 500 326s
+300 500 392s

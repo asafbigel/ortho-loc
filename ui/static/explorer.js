@@ -89,7 +89,7 @@ function variant(){return $('variant').value||META.variant}
 function vlabel(v){return VAR?.variants?.[v]?.label||v}
 function vbadge(v){const l=VAR?.variants?.[v]?.learning||'?';return `<span class="lbadge ${l}">${LEARN_HE[l]||l}</span>`}
 let SCAND=null;
-const CHC={free:'#9ca3af',high:'#ef4444',building:'#ff3b30',tree:'#3cc83c',road:'#5a78aa',sidewalk:'#ffd200',lowveg:'#aaff96'};
+const CHC={free:'#9ca3af',high:'#ef4444',building:'#ff3b30',tree:'#3cc83c',road:'#5a78aa',sidewalk:'#ffd200',lowveg:'#aaff96',building_edge:'#ff3b30',tree_edge:'#3cc83c'};
 function isSem(v){return (VAR?.variants?.[v||variant()]?.scan||'geo')!=='geo'}
 function lseg(){return isSem()?{lidar_model:$('lmodel').value,lidar_intensity:$('limode').value,lidar_source:$('lsrc').value}:{}}
 function lsegQ(){const o=lseg();return Object.keys(o).length?'&variant='+variant()+'&'+new URLSearchParams(o):''}

@@ -12,6 +12,7 @@ Configurations (map variant x scan BEV):
   4   sem  x oemsem3 / oemsem5   semantic on both sides
   5a  geo  x als       ALS oracle map, geometric scan
   5b  sem  x alssem3   ALS oracle map, semantic scan (isolates the LiDAR-segmentation + matcher error)
+  6   edge x segedge / oemedge / alsedge   edge-only maps (roof / crown outlines) vs. edge scan BEV
 Scan sources sem[<model>__<imode>] come from the cache (data/<area>/lidar_seg); "noconf" = no uncertainty weighting.
 Timing: t_bev (scan BEV, CPU), t_match (coarse + fine, GPU, synchronised), LiDAR segmentation time from the cache
 timing.json (per-frame median). GPU peak = max allocated during matching (maps are cropped per frame, host-resident).
@@ -86,6 +87,7 @@ for s in sources:
                 (f"4_sem5_oem[{s}]", "oemsem5", s, "sem5", True), (f"5b_sem3_als[{s}]", "alssem3", s, "sem3", True)]
     # post-hoc hybrid (chosen after seeing sem5 = fewest gross, sem3 = best fine accuracy): coarse sem5, fine sem3
     CONFIGS += [(f"4_sem5c3f_oem[{s}]", "oemsem5/oemsem3", s, "sem5/sem3", True)]
+    CONFIGS += [(f"6_edge_{v[:-4]}[{s}]", v, s, "edge2", True) for v in ("segedge", "oemedge", "alsedge")]
     if s.startswith(a.primary):
         CONFIGS += [(f"4_sem3_oem[{s},noconf]", "oemsem3", s, "sem3", False), (f"5b_sem3_als[{s},noconf]", "alssem3", s, "sem3", False)]
 if a.only:

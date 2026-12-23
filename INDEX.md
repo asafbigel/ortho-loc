@@ -63,3 +63,5 @@ Python: `.venv/bin/python` (py3.12; torch, torchvision, cv2 via `.pth` into `~/p
 ## Public / offline
 - Public repo (all code + docs + Munich demo + `docs/lab/` records; no Boreas data/weights/test; full sync 2026-12-17, card `20261217T101500Z-ortho-loc-github-sync-d058e199`): https://github.com/asafbigel/ortho-loc · local clone `~/projects/ortho-loc-publish` · static demo https://asafbigel.github.io/ortho-loc/
 - Offline copies: `~/offline-sync/research-lab/ortho-loc/`
+
+- [20261221T123816Z-ortho-restart-bag-01a2989a](docs/ai-work/20261221T123816Z-ortho-restart-bag-01a2989a.md) · הפעלה מחדש וטעינת ROS מקומית

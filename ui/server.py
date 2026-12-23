@@ -180,7 +180,8 @@ VARIANT_LEARN.update({k: v["learning"] for k, v in sem.VARIANTS.items()})
 LIDAR_MODELS = ("losc_kitti", "wi_nusc", "wi_kitti")
 _SEGM = {}
 CH_COLOR = {"free": (150, 150, 150), "high": (48, 59, 255), "mark": (255, 229, 0), "building": (48, 59, 255),
-            "tree": (60, 200, 60), "road": (170, 120, 90), "sidewalk": (0, 210, 255), "lowveg": (150, 255, 170)}  # BGR
+            "tree": (60, 200, 60), "road": (170, 120, 90), "sidewalk": (0, 210, 255), "lowveg": (150, 255, 170),
+            "building_edge": (48, 59, 255), "tree_edge": (60, 200, 60)}  # BGR
 
 
 def lidar_imode(area, imode):

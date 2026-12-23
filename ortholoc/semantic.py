@@ -13,6 +13,10 @@ Scan side (online, from per-point group probabilities, ortholoc.lidar_models.GRO
   ground channels are cleared under building/tree cells (only open-sky ground is visible from the air);
   building = building-group points 0.5..25 m above ground (walls, facades, roofs);
   tree = vegetation points 2..25 m (crowns) + trunk points > 0.25 m.
+Edge-only maps (edge2 = building_edge | tree_edge): instead of the filled roof / crown area, only its outline is
+recorded, as a band = max-filter - min-filter of the class probability (building 1.75 m, tree 1.25 m wide at 0.25 m).
+The scan BEV gets the same operator (3x3 cells), so a filled scan region becomes its outline while a facade line
+(walls at the footprint edge) stays a line; no free/ground channel.
 """
 from __future__ import annotations
 
@@ -23,10 +27,11 @@ from . import bev as bevmod
 from .lidar_models import GROUPS
 
 EPS = 0.05
-SETS = {"sem3": ("free", "building", "tree"), "sem5": ("road", "sidewalk", "lowveg", "building", "tree")}
+SETS = {"sem3": ("free", "building", "tree"), "sem5": ("road", "sidewalk", "lowveg", "building", "tree"),
+        "edge2": ("building_edge", "tree_edge")}
 # default weights (not tuned): ground-type channels together carry the weight of the legacy "free" channel (3)
-COARSE_W = {"sem3": (3.0, 1.0, 1.0), "sem5": (1.0, 1.0, 1.0, 1.0, 1.0)}
-FINE_W = {"sem3": (1.0, 1.0, 1.0), "sem5": (1.0, 1.0, 1.0, 1.0, 1.0)}
+COARSE_W = {"sem3": (3.0, 1.0, 1.0), "sem5": (1.0, 1.0, 1.0, 1.0, 1.0), "edge2": (1.0, 1.0)}
+FINE_W = {"sem3": (1.0, 1.0, 1.0), "sem5": (1.0, 1.0, 1.0, 1.0, 1.0), "edge2": (1.0, 1.0)}
 _gi = {g: i for i, g in enumerate(GROUPS)}
 GEO_W = ((3.0, 1.0, 0.0), (1.0, 1.0, 0.0))  # legacy free|high|mark (bev.scan_bev), mark off
 
@@ -40,8 +45,13 @@ VARIANTS = {
     "segsem3": dict(scan="sem3", learning="fine-tuned map + pretrained LiDAR", label="UNet קיים + LiDAR seg (פנוי|מבנה|עץ)"),
     "oemsem53": dict(scan="sem5", parts=("oemsem5", "oemsem3"), learning="pretrained (OEM + LiDAR)",
                      label="היברידי: coarse סמנטי 5 ערוצים, fine סמנטי 3 ערוצים (OEM + LiDAR seg)"),
+    "oemedge": dict(scan="edge2", learning="pretrained (OEM + LiDAR)",
+                    label="מפת קצוות בלבד: קווי מתאר של גגות ועצים (OEM + LiDAR seg)"),
+    "segedge": dict(scan="edge2", learning="fine-tuned map + pretrained LiDAR",
+                    label="מפת קצוות בלבד: קווי מתאר של גגות ועצים (UNet קיים + LiDAR seg)"),
     "als": dict(scan="geo", learning="oracle", label="Oracle: שכבות ALS, סריקה גאומטרית"),
     "alssem3": dict(scan="sem3", learning="oracle + pretrained LiDAR", label="Oracle: שכבות ALS + LiDAR seg (פנוי|מבנה|עץ)"),
+    "alsedge": dict(scan="edge2", learning="oracle + pretrained LiDAR", label="Oracle: קווי מתאר מ-ALS + LiDAR seg (קצוות בלבד)"),
 }
 
 
@@ -69,9 +79,16 @@ def weights(variant):
     return GEO_W if k == "geo" else (COARSE_W[k], FINE_W[k])
 
 
+def edge_band(a, k):
+    """Outline band of a (soft) class map: max-filter - min-filter over k x k cells (0 inside and outside the object)."""
+    return np.clip(ndimage.maximum_filter(a, k) - ndimage.minimum_filter(a, k), 0, 1)
+
+
 def map_channels(chset, pb, pt, ground_parts=None):
     """pb, pt: building / tree probability (H,W) float32 at 0.25 m; ground_parts: dict road/sidewalk/lowveg -> prob
     (sem5 only). Returns (C,H,W) float32 log-likelihood layers."""
+    if chset == "edge2":
+        return np.stack([np.log(EPS + edge_band(pb, 7)), np.log(EPS + edge_band(pt, 5))]).astype(np.float32)
     Lb = np.log(EPS + np.clip(ndimage.maximum_filter(pb, 7), 0, 1))
     Lt = np.log(EPS + np.clip(ndimage.maximum_filter(pt, 3), 0, 1))
     if chset == "sem3":
@@ -109,6 +126,8 @@ def scan_bev_sem(points, probs, chset="sem3", res=0.5, r=bevmod.R_MAX, ground=No
     gnd = h < 0.25
     bld = splat((h > 0.5), G("building"))
     tree = np.maximum(splat((h > 2.0), G("vegetation")), splat((h > 0.25), G("trunk")))
+    if chset == "edge2":
+        return np.stack([edge_band(bld, 3), edge_band(tree, 3)]).astype(np.float32)
     cover = np.maximum(bld, tree)
     if chset == "sem3":
         chans = [splat(gnd, G("road", "sidewalk", "terrain")) * (1 - cover), bld, tree]
